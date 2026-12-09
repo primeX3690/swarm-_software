@@ -52,3 +52,48 @@ def test_civilian_build_mode_never_imports_defence_missions():
     result = subprocess.run([sys.executable, '-c', code], cwd=ROOT, env=env,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+def test_sector_formations_are_selected_without_disarming_world_scenarios():
+    from ops.mission_lifecycle import FIELD, LINEAR, MAPPING, RECON, SEARCH, formations_for
+
+    expected = {'agri': FIELD, 'railway': LINEAR, 'utilities': LINEAR, 'rescue': SEARCH, 'mining': MAPPING}
+    for name, options in expected.items():
+        assert formations_for(SimpleNamespace(group='civilian', sector=name)) == options
+    assert formations_for(SimpleNamespace(group='defence', sector='surveillance')) == RECON
+
+    _, drones = make_swarm(4, seed=19)
+    overlay = OpsOverlay(drones, lambda message: None, lambda event: None)
+    assert overlay.select_formation(1)
+    chosen = overlay.selected_formation()
+    assert overlay.key('z')
+    assert overlay.key('x')
+    assert overlay.selected_formation() == chosen
+    assert overlay.start_autonomous(offline=True)
+    assert overlay.lifecycle.formation == chosen and overlay.lifecycle.phase == 'Takeoff'
+    assert not overlay.engine.ground_link_available
+    assert all(agent.mission['id'] == overlay.engine.mission_id for agent in overlay.engine.agents.values())
+
+    assert overlay.key('f3')
+    assert overlay.engine.threats
+
+
+def test_hybrid_preference_coexists_with_jammer_fallback():
+    from ops.hybrid_navigation import HybridNavigation
+    from spectrum import SpectrumEnvironment
+
+    engine, drones = make_swarm(2, seed=19)
+    hybrid = HybridNavigation()
+    spectrum = SpectrumEnvironment()
+    hybrid.manual_offline = True
+    spectrum.jammer_active = True
+    hybrid.refresh(drones, engine, spectrum, None)
+    assert hybrid.offline and not engine.ground_link_available
+    hybrid.manual_offline = False
+    hybrid.refresh(drones, engine, spectrum, None)
+    assert hybrid.offline and all(drone.hybrid_gnss_denied for drone in drones)
+    spectrum.jammer_active = False
+    hybrid.refresh(drones, engine, spectrum, SimpleNamespace(key='v'))
+    assert hybrid.offline
+    hybrid.refresh(drones, engine, spectrum, None)
+    assert hybrid.label(engine) == 'GPS + Cloud' and engine.ground_link_available

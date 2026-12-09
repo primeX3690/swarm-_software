@@ -16,6 +16,7 @@ main.py yahan se OpsOverlay use karta hai. Legacy F-keys remain unchanged; new s
 HUD (left-bottom): Profile/Alt, Ground vs Mesh link, GPS/Nav source, Online/Offline, Tasks, DAG ledger consensus, alerts.
 """
 import random
+from collections import deque
 
 from ursina import Vec3
 try:
@@ -29,6 +30,7 @@ import plugins
 import profiles
 from ops import sector_demo
 from nav_modes import install
+from navigation import gnss_available
 from ops.engine import OpsEngine, OpsConfig
 from ops.landing_queue import LandingQueue
 from core.vehicle_profiles import set_vehicle_profile
@@ -36,6 +38,7 @@ from core.mesh_tdma import MeshTDMAScheduler
 from core.ekf_fusion import EKF3
 from core.autonomy_manager import AutonomyManager
 from ops.sector_algorithms import action_labels, execute_action
+from ops.mission_lifecycle import MissionLifecycle, formations_for, mission_geometry, parallel_track_route
 
 
 class OpsOverlay:
@@ -48,6 +51,8 @@ class OpsOverlay:
         self.key_legend_label = key_legend_label
         self.engine = None
         self.active = False
+        self.lifecycle = MissionLifecycle()
+        self._formation_choices = {}
         self.profile = profiles.build_mode()
         self._plugin_specs = plugins.discover(self.profile)
         self.use_cases = sorted(self._plugin_specs)
@@ -105,6 +110,24 @@ class OpsOverlay:
     def _current_spec(self):
         pid = self.current_plugin()
         return self._plugin_specs.get(pid) if pid else None
+
+    def formation_options(self):
+        return formations_for(self._current_spec())
+
+    def selected_formation(self, spec=None):
+        spec = spec or self._current_spec()
+        options = formations_for(spec)
+        return options[self._formation_choices.get(spec.id, 0)] if options else None
+
+    def select_formation(self, index):
+        spec = self._current_spec()
+        options = formations_for(spec)
+        if index >= len(options):
+            return False
+        self._formation_choices[spec.id] = index
+        self._show_zone(spec)
+        self.notify(f"{options[index].name} selected for the next mission")
+        return True
 
     def _refresh_key_legend(self):
         if self.key_legend_label is None:
@@ -217,7 +240,7 @@ class OpsOverlay:
             barometer = getattr(drone, 'barometer_altitude', drone.position.y)
             estimator.update_lidar_altitude(float(lidar))
             estimator.update_barometer(float(barometer))
-            gps_ok = not self.engine.cut_gps_all and not getattr(drone, 'gnss_denied', False)
+            gps_ok = not self.engine.cut_gps_all and not getattr(drone, 'gnss_jammed', False) and gnss_available(drone)
             gps = getattr(drone, 'gps_position', (drone.position.x, drone.position.y, drone.position.z))
             estimator.update_gps(gps, available=gps_ok)
             drone.fused_position = estimator.position
@@ -232,7 +255,7 @@ class OpsOverlay:
                         (drone.position.z - base_z) ** 2) ** 0.5
             rssi_percent = float(getattr(drone, 'signal_strength', 100.0))
             rssi = -100.0 + 0.6 * max(0.0, min(100.0, rssi_percent))
-            if not self.engine.ground_link_up:
+            if not self.engine.ground_link_available:
                 rssi = -120.0
             drone.autonomy_mode = manager.update(distance, rssi, dt)
 
@@ -240,14 +263,20 @@ class OpsOverlay:
         return config.GROUND_SIZE * 0.4 if hasattr(config, 'GROUND_SIZE') else 16
 
     def _geometry(self, spec):
-        """(x, z) outline of this use-case's mission area/corridor (same geometry F1 uploads)."""
+        """Build the preview using the same scaled mission inputs as upload."""
+        mission = self._sector_mission(spec, self.selected_formation(spec), 1, 4.0, 3.5)
+        return mission.get('polyline') or mission.get('path') or mission_geometry(self._half())[1]
+
+    def _sector_mission(self, spec, formation, count, swath, speed):
         half = self._half()
-        mod = getattr(spec.mission, '__module__', '')
-        if mod.endswith(('linear_patrol', 'perimeter')):
-            if spec.id.endswith('perimeter'):
-                return [(-half, -half), (half, -half), (half, half), (-half, half), (-half, -half)]
-            return [(-half, -half * 0.5), (0, half * 0.5), (half, -half * 0.5)]
-        return [(-half, -half), (half, -half), (half, half), (-half, half), (-half, -half)]
+        rect, loop, line = mission_geometry(half)
+        route = loop if spec.sector == 'security' else line
+        if spec.sector in ('railway', 'utilities', 'pipeline', 'gas_inspection') and formation.pattern == 'tracks':
+            route = parallel_track_route(line, min(3.5, half * 0.2))
+        return spec.mission(
+            rect=rect, polyline=route, footprint=loop, route=(line[0], line[-1]), path=line,
+            n_drones=count, swath=swath, speed=speed, spacing=half / max(count, 6),
+        )
 
     def _show_zone(self, spec):
         """Draw the selected use-case footprint on the ground (so F9 visibly changes something)."""
@@ -295,7 +324,16 @@ class OpsOverlay:
         """Hand control back to manual Mode A/B + formation keys (M, 1-4 ...). F1 resumes ops."""
         if self.active:
             self.active = False
+            self.lifecycle.finish_manually()
             self.notify("Mission ops paused - manual mode (F1 = resume mission)")
+
+    def stop_for_operator_return(self):
+        if self.lifecycle.mission is not None:
+            self.active = False
+            self.lifecycle.finish_manually(returning=True)
+        for drone in self.drones:
+            if drone.state in ('grounded', 'takeoff'):
+                drone.start_landing()
 
     def kill_random(self, scenario=None):
         """K key when ops engine exists: kill through the engine so agents/auctions stay consistent."""
@@ -314,28 +352,43 @@ class OpsOverlay:
         self.notify(f"K - Drone D{v.id} lost: peers re-auction its task, DAG data merged")
         return True
 
-    def _launch(self, eng, *, relaunch=True):
+    def start_autonomous(self, offline):
+        engine = self._ensure()
+        engine.hybrid_offline = offline
+        return self._launch(engine, autonomous=True)
+
+    def _launch(self, eng, *, relaunch=True, autonomous=False):
         pid = self.current_plugin()
         if pid is None:
             self.notify("F1 - no plugin available in this build")
             return False
-        if not eng.ground_link_up:
+        preload = autonomous and not eng.ground_link_available
+        if not eng.ground_link_available and not preload:
             self.notify("F1 - Ground link cut: mission upload refused")
             return False
-        n = len([d for d in self.drones if d.state != 'destroyed'])
+        members = [d for d in self.drones if d.state != 'destroyed']
+        if not members:
+            self.notify("F1 - No aircraft available")
+            return False
         spec = plugins.get(pid, self.profile)
         if spec.configure:
             spec.configure(eng)
-        half = self._half()
-        if spec.mission.__module__.endswith(('linear_patrol', 'perimeter')):
-            mission = spec.mission(n_drones=n, polyline=tuple(self._geometry(spec)))
-        else:
-            mission = spec.mission(rect=(-half, -half, half, half), n_drones=n, swath=eng.cfg.swath)
-        ok = eng.upload_mission(dict(mission))
+        formation = self.selected_formation(spec)
+        mission = self._sector_mission(spec, formation, len(members), eng.cfg.swath, eng.cfg.speed)
+        if autonomous and mission['kind'] == 'formation_patrol':
+            mission['members'] = [str(d.id) for d in members]
+            mission['start_delay'] = 0.0
+        if autonomous:
+            # Old task IDs can repeat in the new mission. Keep only unrelated in-flight packets.
+            eng.mesh.q = deque(packet for packet in eng.mesh.q if packet[2]['kind'] not in ('MISSION', 'CBAA'))
+        ok = eng.upload_mission(mission, onboard=preload)
         if not ok:
             self.notify("F1 - Ground link cut: mission upload refused")
             return False
         if relaunch:
+            self._rth_queue.clear()
+            for drone in members:
+                drone.takeoff_enabled = True
             self._takeoff_queue = [d for d in self.drones if d.state == 'landed']
             self.takeoff_scheduler = LandingQueue(spacing_s=0.75)
             for d in self._takeoff_queue:
@@ -344,9 +397,13 @@ class OpsOverlay:
         self.launched_plugin = pid
         eng.mission_done_logged = False
         self.active = True
+        if autonomous:
+            for drone in members:
+                drone._ops_rth_logged = False
+            self.lifecycle.start(eng, mission, formation, self._half())
         self._show_zone(spec)
         self.request_frame()
-        self.notify(f"F1 - Mission uploaded: {spec.title}")
+        self.notify(f"F1 - Mission {'loaded onboard' if preload else 'uploaded'}: {spec.title}")
         self.log_event(f"OPS_MISSION_{pid}")
         return True
 
@@ -570,6 +627,7 @@ class OpsOverlay:
             self.mesh_tdma_enabled = True
             joined = reserve.reactivate() if reserve.state == 'landed' else True
             if reserve.state == 'grounded':
+                reserve.takeoff_enabled = True
                 reserve.takeoff_delay = 0.0
             if joined:
                 self.notify(f"S - Reserve D{reserve.id} joining; authenticated mesh messaging is enabled")
@@ -641,9 +699,12 @@ class OpsOverlay:
         self._last_dt = max(0.0, dt)
         if service_queues:
             self.service_flight_queues(dt)
-        self.engine.step(dt)
+        flyers = self.lifecycle.pre(dt, self.drones, bool(self._takeoff_queue)) if self.lifecycle.staging else ()
+        returning = self.lifecycle.phase in ('Auto RTL', 'Operator Return', 'Landed')
+        self.engine.step(dt, transit=self.lifecycle.staging, returning=returning)
         self._update_fusion_and_autonomy(dt)
         self._schedule_mesh_state()
+        return self.lifecycle.transit_commands([d for d in flyers if d.state == 'flying'], dt)
 
     def update_standby_telemetry(self, dt):
         self._last_dt = max(0.0, dt)
@@ -653,6 +714,7 @@ class OpsOverlay:
 
     def post(self, dt):
         self.engine.post(dt)
+        self.lifecycle.post(self.drones)
         if self.hud_label is not None:
             active = sum(d.autonomy_mode == AutonomyManager.LINK_ACTIVE for d in self.drones)
             edge = len(self.drones) - active

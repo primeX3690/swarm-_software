@@ -77,6 +77,7 @@ class Drone(Entity):
         self.battery = 100.0
 
         self.state = 'grounded'   # grounded -> takeoff -> flying -> landing -> landed
+        self.takeoff_enabled = True
         self.takeoff_delay = self._slot['delay'] if self._slot else random.uniform(0, 2.0)
         self.landing_delay = random.uniform(0, 1.0)
 
@@ -180,9 +181,10 @@ class Drone(Entity):
 
         # --- Grounded: waiting for takeoff ---
         if self.state == 'grounded':
-            self.takeoff_delay -= dt
-            if self.takeoff_delay <= 0:
-                self.state = 'takeoff'
+            if self.takeoff_enabled:
+                self.takeoff_delay -= dt
+                if self.takeoff_delay <= 0:
+                    self.state = 'takeoff'
             self.label.text = f"D{self.id} | GROUND"
             return
 

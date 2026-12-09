@@ -1,5 +1,4 @@
-"""main.py / benchmark.py are wired to the PRIMARY modules (boids.py formation API, network_emulation.py mesh primitives, px4_nav_bridge.py);
-formation_fallback.py is only a secondary safety net; Mode A/B toggle and profile separation are untouched."""
+"""Check sector-flight integration and the primary simulation modules."""
 import os, sys, types
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, ROOT)
@@ -9,24 +8,26 @@ except ImportError:
     sys.path.insert(0, os.path.join(ROOT, 'tests', 'ursina_stub'))
 
 
-def test_main_source_uses_primary_modules_and_fallback_only_on_failure():
+def test_main_source_uses_primary_modules_and_keeps_transit_separation():
     src = open(os.path.join(ROOT, 'main.py'), encoding='utf-8').read()
-    a = src.index('from boids import get_formation_offsets')
-    b = src.index('from formation_fallback import')
-    assert a < b and 'except ImportError' in src[a:b]
+    assert 'transit = ops.pre(' in src and 'boids.safety_pass(d, drones)' in src
     assert 'from formation import' not in src and 'import mesh_comms' not in src and 'px4_drone' not in src.replace('px4_drone.py does not exist', '')
     assert 'from flight_wiring import PX4Shadow' in src and 'from network_emulation import NetworkEmulator' in src
 
 
-def test_main_runs_with_boids_formation_and_px4_bridge_shadow_tracks_truth():
+def test_main_launches_on_start_and_px4_bridge_shadow_tracks_truth():
     from ursina import time as utime
     src = open(os.path.join(ROOT, 'main.py'), encoding='utf-8').read().replace('\napp.run()', '\n')
     m = types.ModuleType('main_wired'); m.__dict__['__file__'] = os.path.join(ROOT, 'main.py')
     cwd = os.getcwd(); os.chdir(ROOT)
     try:
         exec(compile(src, 'main.py', 'exec'), m.__dict__)
-        assert m.move_toward_formation.__module__ == 'boids' and m.get_formation_offsets.__module__ == 'boids'
-        for _ in range(900):                                   # 45 s of sim: launch, climb, flock
+        for _ in range(60):
+            utime.dt = 0.05; m.update()
+        assert all(d.state == 'grounded' for d in m.drones)
+        m.input('f1')
+        assert m.ops.lifecycle.phase == 'Takeoff'
+        for _ in range(250):
             utime.dt = 0.05; m.update()
         assert any(d.state == 'flying' for d in m.drones)
         assert m.current_mode == 'A'

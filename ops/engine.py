@@ -490,7 +490,7 @@ class Agent:
             return
         base = self.e.cfg.base
         in_range = math.hypot(self.d.position.x - base[0], self.d.position.z - base[1]) <= self.e.cfg.ground_range
-        link = self.e.ground_link_up and in_range and self.d.state != 'destroyed'
+        link = self.e.ground_link_available and in_range and self.d.state != 'destroyed'
         done = self.evidence.flush(self.e.operator_inbox, link, self.e.cfg.evidence_bw, dt)
         for eid in done:
             self.e.stats['evidence_delivered'] = self.e.stats.get('evidence_delivered', 0) + 1
@@ -504,7 +504,7 @@ class Agent:
             self.e.push_cloud(b)
 
     # ------------------------------------------------------------------ control
-    def tick(self, dt, t):
+    def tick(self, dt, t, *, transit=False, returning=False):
         d, cfg = self.d, self.e.cfg
         if self.e.cut_gps_all and not getattr(d, 'gnss_denied', False):
             d.gnss_denied = True
@@ -532,17 +532,19 @@ class Agent:
         if self.cb_t <= 0 or self.cb_force:
             if self.cb_t <= 0:
                 self.cb_t = cfg.cbaa_period
-            self._auction(t)
+            if not returning:
+                self._auction(t)
             if self.cb_force or self.cb_t == cfg.cbaa_period:
                 self.send('CBAA', self._cbaa_msg())
                 self.cb_force = False
         self._refill_tick(dt)
-        if d.state != 'flying':
+        if d.state != 'flying' or returning:
             return
         self._sense_threats(t)
         self._scan_anomalies(t)
         # battery rotation: low battery -> release tasks (relief claims them), go home
-        self._spray_tick(dt)
+        if not transit:
+            self._spray_tick(dt)
         tank_empty = bool(self.sprayer and self.sprayer.empty)
         if (d.battery <= cfg.swap_pct or tank_empty) and self.my:
             # v4.2 (point D): a TRACKER (shadow slot) below the low-battery threshold hands its containment slot over immediately
@@ -558,7 +560,8 @@ class Agent:
         if (d.battery <= cfg.swap_pct or tank_empty) and not self.my and self.e.mission_active(self):
             d.start_rth()
             return
-        self._steer(dt, t)
+        if not transit or self.threat_active():
+            self._steer(dt, t)
 
     def _steer(self, dt, t):
         d, cfg = self.d, self.e.cfg
@@ -741,6 +744,7 @@ class OpsEngine:
         self._anomaly_number = 0
         self.responder_slots = responder_slots
         self.ground_link_up = True
+        self.hybrid_offline = False
         self.cut_gps_all = False
         self.online_mode = 'AUTO'
         self.uplink_up = True
@@ -801,7 +805,7 @@ class OpsEngine:
         return agent.mission is not None
 
     def push_cloud(self, report):
-        if not any(r['aid'] == report['aid'] for r in self.cloud):
+        if not self.hybrid_offline and not any(r['aid'] == report['aid'] for r in self.cloud):
             self.cloud.append(report)
 
     # metric hooks
@@ -815,19 +819,23 @@ class OpsEngine:
         self.metrics['threat_confirm'].setdefault(tid, t)
 
     # ------------------------------------------------------------------ operator / world actions
-    def operator_send(self, kind, body):
-        """Operator -> swarm. Ground link JAMMED => not delivered (mission continues autonomously)."""
-        if not self.ground_link_up:
+    @property
+    def ground_link_available(self):
+        return self.ground_link_up and not self.hybrid_offline
+
+    def operator_send(self, kind, body, *, onboard=False):
+        """Send an operator message, optionally loading it locally into simulated aircraft."""
+        if not onboard and not self.ground_link_available:
             self.events.append((round(self.t, 2), 'OPERATOR', f"{kind} NOT DELIVERED (ground link jammed)"))
             return False
         base = self.cfg.base
         m = make_msg(None, kind, body, ttl=8, operator=True)
         for d in self.alive():
-            if math.hypot(d.position.x - base[0], d.position.z - base[1]) <= self.cfg.ground_range:
+            if onboard or math.hypot(d.position.x - base[0], d.position.z - base[1]) <= self.cfg.ground_range:
                 self.agents[str(d.id)].on_message(dict(m))
         return True
 
-    def upload_mission(self, spec):
+    def upload_mission(self, spec, *, onboard=False):
         spec = dict(spec)
         spec.setdefault('id', f"M{random.getrandbits(24):x}")
         spec.setdefault('t0', self.t)
@@ -840,7 +848,7 @@ class OpsEngine:
             self.diag = math.hypot(x1 - x0, z1 - z0)
         elif 'polyline' in spec:
             self.diag = T.polyline_length([tuple(p) for p in spec['polyline']])
-        return self.operator_send('MISSION', spec)
+        return self.operator_send('MISSION', spec, onboard=onboard)
 
     def inject_forged(self, victim_id, kind='CBAA'):
         """Attacker without keys injects a message pretending to be someone: rejected at the door."""
@@ -931,7 +939,7 @@ class OpsEngine:
                 self.stats.setdefault('collision_t', []).append(round(self.t, 1))
         self._alive_list = al
 
-    def step(self, dt):
+    def step(self, dt, *, transit=False, returning=False):
         """PRE-move: messaging + decisions (sets drone.velocity). Caller then moves drones + updates navigation."""
         self.t += dt
         t = self.t
@@ -944,12 +952,12 @@ class OpsEngine:
             if a is not None and a.d.state != 'destroyed':
                 a.on_message(dict(m))
         for d in self.alive():
-            self.agents[str(d.id)].tick(dt, t)
+            self.agents[str(d.id)].tick(dt, t, transit=transit, returning=returning)
         self._update_online()
 
     def _update_online(self):
         want = self.online_mode == 'ONLINE' or (self.online_mode == 'AUTO' and self.uplink_up)
-        if self.online_mode == 'OFFLINE':
+        if self.online_mode == 'OFFLINE' or self.hybrid_offline:
             want = False
         gws = [a for a in self.agents.values() if a.is_gateway and a.d.state == 'flying']
         self.gateway_id = gws[0].id if gws and want else None
@@ -1027,15 +1035,17 @@ class OpsEngine:
         modes = {'FULL': 0, 'DEGRADED': 0, 'DENIED': 0}
         for d in al:
             modes[getattr(d, 'nav_mode', 'DEGRADED')] = modes.get(getattr(d, 'nav_mode', 'DEGRADED'), 0) + 1
-        gps_off = self.cut_gps_all
+        gps_off = self.cut_gps_all or self.hybrid_offline
+        gps_status = 'OFF (Jammed)' if self.cut_gps_all else ('OFF (Onboard navigation)' if self.hybrid_offline else 'ON')
         nav_src = 'VIO + UWB Ranging' if gps_off else ('GPS+RTK' if modes['FULL'] else 'GPS')
         alt_txt = f"{alt:.0f}m AGL" if alt is not None else (f"{sum(d.position.y for d in fly) / len(fly):.0f}m AGL" if fly else '-')
         led, nodes = self.ledger_status()
         dn, tot = self.tasks_progress()
+        link = 'JAMMED' if not self.ground_link_up else ('OFFLINE' if self.hybrid_offline else 'ACTIVE')
         lines = [
             f"Profile: {profile_label or self.profile} | Alt: {alt_txt} | Airborne {len(fly)}/{len(al)}",
-            f"Ground Link: {'JAMMED' if not self.ground_link_up else 'ACTIVE'} | Mesh Link: ACTIVE (FHSS) | links {len(self.links)}",
-            f"GPS: {'OFF (Jammed)' if gps_off else 'ON'} | Nav: {nav_src} | {self.nav_sup.hud_line(modes)}",
+            f"Ground Link: {link} | Mesh Link: ACTIVE (FHSS) | links {len(self.links)}",
+            f"GPS: {gps_status} | Nav: {nav_src} | {self.nav_sup.hud_line(modes)}",
             f"Mode: {'ONLINE via Gateway D' + str(self.gateway_id) if self.online else 'OFFLINE (P2P mesh only)'} [{self.online_mode}]",
             f"Tasks {dn}/{tot} | DAG Ledger: {nodes} nodes | Consensus: {led}",
         ]

@@ -13,10 +13,10 @@ LEGACY_BINDINGS = (
     ('p', 'Proof panel'),
     ('c', 'Camera frame'),
     ('m', 'Collective or individual mode'),
-    ('1', 'Grid formation'),
-    ('2', 'Circle formation'),
-    ('3', 'V formation'),
-    ('4', 'Expanding-square formation'),
+    ('1', 'Sector formation 1'),
+    ('2', 'Sector formation 2'),
+    ('3', 'Sector formation 3'),
+    ('4', 'Legacy formation slot'),
     ('o', 'Obstacle toggle'),
     ('t', 'Threat flee mode'),
     ('y', 'Threat surround mode'),
@@ -54,6 +54,7 @@ SIMULATION_BINDINGS = (
     ('f', 'GNSS spoofing test'),
     ('5', 'Wind and turbulence test'),
     ('6', 'Waypoint overlay'),
+    ('7', 'Hybrid navigation preference'),
 )
 
 SCENARIO_NAMES = {
@@ -86,8 +87,8 @@ def legend_lines():
     """Return concise, ordered legend rows for the HUD."""
     return (
         'F1 Mission  F2 GPS+Link  F3 Threat  F4 Kill/Hack  F5 RTH  F6 Battery  F7 Gateway  F8 Anomaly  F9 Sector',
-        'M Mode  1-4 Formation  O Obstacle  T/Y Threat  K Loss  H Heatmap  L Land  J/U Jammer  E Nav  G GNSS  C Camera  P Proof',
+        'M Mode  1-3 Sector formations  O Obstacle  T/Y Threat  K Loss  H Heatmap  L Land  J/U Jammer  E Nav  G GNSS  C Camera  P Proof',
         'I Mesh  Q GPS/VIO  V Link-cut  S Join  R Staggered RTH  D Vehicle profile  B Battery/relay',
         'X/Z Previous/Next sector  A/N/W Context actions 1/2/3',
-        'F Spoof  5 Wind/Turbulence  6 Waypoints',
+        'F Spoof  5 Wind/Turbulence  6 Waypoints  7 Hybrid navigation',
     )

@@ -68,7 +68,7 @@ def relative_vector(a, b):
 
 def gnss_available(drone, spectrum=None):
     """GNSS tab nahi milta jab (a) user/global denial flag ya (b) jammer GNSS-jam range mein."""
-    if getattr(drone, 'gnss_denied', False):
+    if getattr(drone, 'gnss_denied', False) or getattr(drone, 'hybrid_gnss_denied', False):
         return False
     if spectrum is not None and spectrum.gnss_jammed_at(drone.position):
         return False
@@ -342,6 +342,9 @@ def update_swarm_navigation(drones, dt, links=(), spectrum=None):
                         nav.position_fix(fix.x, fix.z, LANDMARK_NOISE_SIGMA)
                         nav.anchor_age = 0.0
                         break
+        local_fixes = getattr(d, 'local_nav_fixes', None)
+        if not gnss_ok and local_fixes is not None and d.state in AIRBORNE_STATES:
+            local_fixes.update(d, nav, dt)
 
     # 2) cooperative ranging over live comms links
     def sim_range(i, j):
