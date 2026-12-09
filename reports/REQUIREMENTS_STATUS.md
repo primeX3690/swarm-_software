@@ -2,19 +2,19 @@
 
 | # | Requirement | Result | Evidence (measured) | s |
 |---|---|---|---|---|
-| 1 | Endurance / capacity / battery life / range / runtime / speed / payload for every airframe | PASS | 10 airframe/payload cases; small quad @0.4 kg: 12.3 min, 12.0 km, best speed 13.2 m/s | 0.0 |
-| 2 | Fully autonomous mission from one start command: scan/patrol/spray -> alert + photo + exact GPS, no stick input | PASS | mission 6/6, alert 'ANOMALY DETECTED (crack) | Photo Captured [2d0cd478d0] | Location: (15.5, 10.0) GPS: 26.76...'; spraying: 91.4% covered, 0.0 m2 outside field | 9.9 |
-| 3 | Live alert with HD photo + GPS over the uplink (ONLINE mode): evidence delivered and hash-verified at command centre | PASS | 2 evidence items delivered & sha-256 verified, 0 rejected | 2.9 |
-| 4 | Swarm: area splitting + automatic backup (relief drone takes over on low battery / fault) | PASS | mission 8/8, battery rotations 2, collisions 0 | 5.8 |
-| 5 | Online / Offline / Auto-switch modes (offline P2P mesh first, internet bolt-on) | PASS | mission completion per mode: {'OFFLINE': '6/6', 'ONLINE': '6/6', 'AUTO': '6/6'} | 8.0 |
+| 1 | Endurance / capacity / battery life / range / runtime / speed / payload for every airframe | PASS | 10 airframe/payload cases; small quad @0.4 kg: 12.3 min, 12.0 km, best speed 13.2 m/s | 0.1 |
+| 2 | Fully autonomous mission from one start command: scan/patrol/spray -> alert + photo + exact GPS, no stick input | PASS | mission 6/6, alert 'ANOMALY DETECTED (crack) | Photo Captured [2d0cd478d0] | Location: (15.5, 10.0) GPS: 26.76...'; spraying: 91.4% covered, 0.0 m2 outside field | 28.4 |
+| 3 | Live alert with HD photo + GPS over the uplink (ONLINE mode): evidence delivered and hash-verified at command centre | PASS | 2 evidence items delivered & sha-256 verified, 0 rejected | 6.9 |
+| 4 | Swarm: area splitting + automatic backup (relief drone takes over on low battery / fault) | PASS | mission 8/8, battery rotations 2, collisions 0 | 11.8 |
+| 5 | Online / Offline / Auto-switch modes (offline P2P mesh first, internet bolt-on) | PASS | mission completion per mode: {'OFFLINE': '6/6', 'ONLINE': '6/6', 'AUTO': '6/6'} | 15.1 |
 | 6 | Sensor inputs -> decisions defined (optical flow, IMU, UWB ...) and wired into code | PASS | docs/DATA_AND_DECISIONS.md covers 8/8 sensor classes; modules: Navigator, OpticalFlowOdometry | 0.0 |
-| 7 | GPS-denied navigation + jammer resistance + spoofing resistance (+ endurance table) | PASS | navigation:PASS, nav_modes:PASS, spectrum:PASS | 45.3 |
-| 8 | Object detection: YOLOv8 hook, CNN (trained + signed), classical CV (optical flow, motion) | PASS | CNN held-out accuracy 0.998 (0.111 MFLOPs, loads onboard); runners ['cnn', 'linear', 'threshold', 'yolo']; hw_layer:PASS | 4.8 |
-| 9 | Attrition: 20 drones, 6 destroyed -> survivors re-own every orphaned task in < 1 s and finish the mission | PASS | standard preset: worst reassign 0.70 s, detect 0.60 s, 3/3 missions completed with 14 drones | 0.0 |
+| 7 | GPS-denied navigation + jammer resistance + spoofing resistance (+ endurance table) | PASS | navigation:PASS, nav_modes:PASS, spectrum:PASS | 87.9 |
+| 8 | Object detection: YOLOv8 hook, CNN (trained + signed), classical CV (optical flow, motion) | PASS | CNN held-out accuracy 0.998 (0.111 MFLOPs, loads onboard); runners ['cnn', 'linear', 'threshold', 'yolo']; hw_layer:PASS | 9.9 |
+| 9 | Attrition: 20 drones, 6 destroyed -> survivors re-own every orphaned task in < 1 s and finish the mission | PASS | standard preset: worst reassign 0.70 s, detect 0.60 s, 3/3 missions completed with 14 drones | 0.1 |
 | 10 | 100-drone infrastructure-less mesh: measured routing latency / delivery / airtime | PASS | 100 nodes: MPR flood 34.9 tx/msg vs naive 95.8; mpr x2 delivery 98.9%, last-node 9.4 ms; unicast 5.2 ms | 0.0 |
-| 11 | Demonstrator dashboard: 8-10 drones, surveillance, comm failure, anomalies, battery failure, auto recovery in one view | PASS | reports/dashboard.html: mission 100.0%, anomalies 8/8, rotations 2, loss detected [0.8] s, ledger VERIFIED (SHA-256+Ed25519) | 0.0 |
-| 12 | Target applications mapped to runnable plugins (border/infra, ISR, base monitoring, SAR, disaster, critical infrastructure) | PASS | 11 plugin ids referenced, all resolve: ['civil.agri', 'civil.building_inspection', 'civil.government', 'civil.linear_patrol', 'civil.mining', 'civil.perimeter', 'civil.railway', 'civil.sar', 'def.contain_track', 'def.overwatch', 'def.recon'] | 0.0 |
-| 13 | Search & rescue: thermal search, coordinated scan, comm-loss continuity, damage photos, situation record, tamper-evident evidence | PASS | comm-cut sweep 8/8; thermal confirmed 3 finds (false alarms 0); signed situation report verifies, edited copy rejected | 5.4 |
-| 14 | Hardware agnostic: nano (0.25 kg) ... heavy-lift 25-50 kg payload, same software, derived limits | PASS | 15 airframe/payload profiles; 25 kg payload on heavy-lift: 22.0 min, sep 13.8 m (nano 4.0 m); requirements_v43:PASS | 11.8 |
+| 11 | Demonstrator dashboard: 8-10 drones, surveillance, comm failure, anomalies, battery failure, auto recovery in one view | PASS | reports/dashboard.html: mission 100.0%, anomalies 8/8, rotations 2, loss detected [0.8] s, ledger VERIFIED (SHA-256+Ed25519) | 0.1 |
+| 12 | Target applications mapped to runnable plugins (border/infra, ISR, base monitoring, SAR, disaster, critical infrastructure) | PASS | 11 plugin ids referenced, all resolve: ['civil.agri', 'civil.building_inspection', 'civil.government', 'civil.linear_patrol', 'civil.mining', 'civil.perimeter', 'civil.railway', 'civil.sar', 'def.contain_track', 'def.overwatch', 'def.recon'] | 0.1 |
+| 13 | Search & rescue: thermal search, coordinated scan, comm-loss continuity, damage photos, situation record, tamper-evident evidence | PASS | comm-cut sweep 8/8; thermal confirmed 3 finds (false alarms 0); signed situation report verifies, edited copy rejected | 10.7 |
+| 14 | Hardware agnostic: nano (0.25 kg) ... heavy-lift 25-50 kg payload, same software, derived limits | PASS | 15 airframe/payload profiles; 25 kg payload on heavy-lift: 22.0 min, sep 13.8 m (nano 4.0 m); requirements_v43:PASS | 26.3 |
 
 **14/14 PASS.** Simulation evidence only; see docs/REQUIREMENTS_TRACE.md section 'What this does NOT prove' for hardware limits.

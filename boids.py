@@ -392,7 +392,7 @@ def rotate_offset(offset, heading):
     return offset.x * c - offset.z * s, offset.x * s + offset.z * c
 
 
-def move_toward_formation(drone, target, dt):
+def move_toward_formation(drone, target, dt, wind_force=None):
     """Drone -> slot (no overshoot). Caller passes nav_target(d, slot) so the controller runs on the drone's BELIEF."""
     to = Vec3(target.x - drone.position.x, 0, target.z - drone.position.z)
     dist = to.length()
@@ -405,9 +405,9 @@ def move_toward_formation(drone, target, dt):
     if hasattr(drone, 'look_at') and drone.velocity.length() > 0.01:
         drone.look_at(drone.position + drone.velocity)
     try:
-        drone.move(dt)
+        drone.move(dt, wind_force)
     except TypeError:
-        drone.move(dt, None)
+        drone.move(dt)
 
 
 def apply_stigmergy_avoidance(drone, heatmap_visits, cell_size, grid_resolution):

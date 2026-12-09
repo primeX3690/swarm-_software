@@ -107,7 +107,9 @@ class Drone(Entity):
         )
 
     def start_landing(self):
-        if self.state == 'flying':
+        if self.state == 'grounded':
+            self.state = 'landed'
+        elif self.state in ('flying', 'takeoff', 'rth'):
             self.state = 'landing'
 
 

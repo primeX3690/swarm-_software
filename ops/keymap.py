@@ -50,11 +50,30 @@ CONTEXT_BINDINGS = (
 )
 CONTEXT_BINDINGS_KEYS = frozenset(key for key, _ in CONTEXT_BINDINGS)
 
+SIMULATION_BINDINGS = (
+    ('f', 'GNSS spoofing test'),
+    ('5', 'Wind and turbulence test'),
+    ('6', 'Waypoint overlay'),
+)
+
+SCENARIO_NAMES = {
+    'j': 'RF Jammer', 'u': 'Jammer Type', 'f': 'GNSS Spoofing',
+    'o': 'Moving Obstacle', '5': 'Wind and Turbulence',
+    't': 'Threat Flee', 'y': 'Threat Surround', 'f3': 'Simulated Contact',
+    'k': 'Drone Failure', 'f4': 'Drone Loss / Trust Test',
+    'f2': 'GPS and Ground Link Cut', 'g': 'GNSS Denied',
+    'q': 'GPS Dropout', 'v': 'Ground Link Cut',
+    'i': 'Offline Mesh', 'f7': 'Gateway Mode',
+    's': 'Reserve Join', 'd': 'Vehicle Profile',
+    'b': 'Battery Relay', 'f6': 'Fleet Battery Rotation', 'f8': 'Sector Anomaly',
+    'a': 'Sector Action 1', 'n': 'Sector Action 2', 'w': 'Sector Action 3',
+}
+
 
 def validate_keymap():
     """Raise at startup if any legacy or new action shares a keyboard key."""
     seen = {}
-    for key, action in LEGACY_BINDINGS + NEW_BINDINGS + CONTEXT_BINDINGS:
+    for key, action in LEGACY_BINDINGS + NEW_BINDINGS + CONTEXT_BINDINGS + SIMULATION_BINDINGS:
         if key in seen:
             raise RuntimeError(
                 f"duplicate keyboard binding {key!r}: {seen[key]} and {action}"
@@ -70,4 +89,5 @@ def legend_lines():
         'M Mode  1-4 Formation  O Obstacle  T/Y Threat  K Loss  H Heatmap  L Land  J/U Jammer  E Nav  G GNSS  C Camera  P Proof',
         'I Mesh  Q GPS/VIO  V Link-cut  S Join  R Staggered RTH  D Vehicle profile  B Battery/relay',
         'X/Z Previous/Next sector  A/N/W Context actions 1/2/3',
+        'F Spoof  5 Wind/Turbulence  6 Waypoints',
     )

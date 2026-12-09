@@ -62,13 +62,17 @@ def decay_visits(visit_counts, dt, rate):
         visit_counts[key] *= factor
 
 
-def render_heatmap(cells, visit_counts):
+def render_heatmap(cells, visit_counts, covered=None):
     """Poore grid ka color visit_counts se refresh karta hai (decay ke baad purane cells bhi
     sahi fade hote hain, sirf drone ke neeche wale nahi)."""
     for (row, col), v in visit_counts.items():
         intensity = min(v / 30, 1.0)
+        if covered is not None and (row, col) in covered:
+            intensity = max(0.16, intensity)
         if intensity < 0.02:
-            cells[row][col].color = color.rgba(0, 0, 0, 0)
+            cells[row][col].color = (
+                color.rgba(0.12, 0.40, 0.48, 0.16) if covered is not None else color.rgba(0, 0, 0, 0)
+            )
         else:
             cells[row][col].color = color.rgba(intensity, 80 * (1 - intensity) / 255, 40 / 255, 0.47 + intensity * 0.39)
 

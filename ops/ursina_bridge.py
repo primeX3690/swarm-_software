@@ -55,8 +55,10 @@ class OpsOverlay:
         self._kill_toggle = False
         self._threat_n = 0
         self._mission = None          # active mission dict (geometry for F8)
+        self.launched_plugin = None
         self._anom_i = 0              # F8 press counter -> cycles the sector's anomaly kinds
         self._modes = ['AUTO', 'OFFLINE', 'ONLINE']
+        self._gateway_test_index = 0
         self.frame_request = None     # (cx, cz, height) -> main.py smoothly moves the camera there
         self._zone = None             # F9 preview outline entity (use-case footprint on the ground)
         self._rth_queue = []
@@ -82,7 +84,9 @@ class OpsOverlay:
             for d in self.drones:
                 if getattr(d, 'nav', None) is None or d.nav.guard is None:
                     install(d)
-            self.engine = OpsEngine(self.drones, cfg=OpsConfig.ursina_scale(), profile=self.profile,
+            cfg = OpsConfig.ursina_scale()
+            cfg.swap_pct = 50.0
+            self.engine = OpsEngine(self.drones, cfg=cfg, profile=self.profile,
                                     pct_per_s=lambda d: config.BATTERY_DRAIN_RATE)
             for drone in self.drones:
                 node_id = str(drone.id)
@@ -124,18 +128,25 @@ class OpsOverlay:
         self.notify(f"Sector: {spec.sector} [{spec.group}] — {spec.title}")
         return True
 
-    def _run_sector_action(self, action_number):
+    def _run_sector_action(self, action_number, scenario=None):
         spec = self._current_spec()
         if spec is None:
             self.notify("Sector action - no active sector")
-            return True
+            return scenario is None
         half = self._half()
         bounds = (-half, -half, half, half)
-        self._last_sector_result = execute_action(
-            spec.group, spec.sector, action_number, self.drones, bounds, spec.id,
-        )
+        try:
+            self._last_sector_result = execute_action(
+                spec.group, spec.sector, action_number, self.drones, bounds, spec.id,
+            )
+        except (ValueError, RuntimeError) as exc:
+            self.notify(f"Sector action unavailable: {exc}")
+            return scenario is None
         count = len(self._last_sector_result) if hasattr(self._last_sector_result, '__len__') else 1
         labels = action_labels(spec.group, spec.sector, spec.id)
+        if scenario is not None:
+            scenario.name = labels[action_number - 1]
+            scenario.cleanup.callback(setattr, self, '_last_sector_result', None)
         self.notify(f"{keymap.CONTEXT_BINDINGS[action_number + 1][0].upper()} - {labels[action_number - 1]}: {count} result(s)")
         return True
 
@@ -286,32 +297,31 @@ class OpsOverlay:
             self.active = False
             self.notify("Mission ops paused - manual mode (F1 = resume mission)")
 
-    def kill_random(self):
+    def kill_random(self, scenario=None):
         """K key when ops engine exists: kill through the engine so agents/auctions stay consistent."""
         eng = self._ensure()
         fl = [d for d in self.drones if d.state == 'flying' and not d.compromised]
         if len(fl) < 2:
+            self.notify("K - Need at least two eligible flying aircraft")
             return False
         v = random.choice(fl)
         eng.kill(v.id)
         if self.on_kill:
-            self.on_kill(v)
+            if scenario is None:
+                self.on_kill(v)
+            else:
+                self.on_kill(v, scenario)
         self.notify(f"K - Drone D{v.id} lost: peers re-auction its task, DAG data merged")
         return True
 
-    def _launch(self, eng):
+    def _launch(self, eng, *, relaunch=True):
         pid = self.current_plugin()
         if pid is None:
             self.notify("F1 - no plugin available in this build")
             return False
-        self._takeoff_queue = []
-        self.takeoff_scheduler = LandingQueue(spacing_s=0.75)
-        for d in self.drones:
-            if d.state in ('landed', 'landing'):
-                self._takeoff_queue.append(d)
-                self.takeoff_scheduler.enqueue(d.id, operation='takeoff')
-            else:
-                d.reactivate()
+        if not eng.ground_link_up:
+            self.notify("F1 - Ground link cut: mission upload refused")
+            return False
         n = len([d for d in self.drones if d.state != 'destroyed'])
         spec = plugins.get(pid, self.profile)
         if spec.configure:
@@ -321,27 +331,35 @@ class OpsOverlay:
             mission = spec.mission(n_drones=n, polyline=tuple(self._geometry(spec)))
         else:
             mission = spec.mission(rect=(-half, -half, half, half), n_drones=n, swath=eng.cfg.swath)
+        ok = eng.upload_mission(dict(mission))
+        if not ok:
+            self.notify("F1 - Ground link cut: mission upload refused")
+            return False
+        if relaunch:
+            self._takeoff_queue = [d for d in self.drones if d.state == 'landed']
+            self.takeoff_scheduler = LandingQueue(spacing_s=0.75)
+            for d in self._takeoff_queue:
+                self.takeoff_scheduler.enqueue(d.id, operation='takeoff')
         self._mission, self._anom_i = mission, 0
+        self.launched_plugin = pid
         eng.mission_done_logged = False
         self.active = True
         self._show_zone(spec)
         self.request_frame()
-        ok = eng.upload_mission(dict(mission))
-        self.notify(f"F1 - Mission uploaded: {spec.title}" if ok else
-                    "F1 - Ground link JAMMED: upload refused (press F2 to restore link, then F1)")
+        self.notify(f"F1 - Mission uploaded: {spec.title}")
         self.log_event(f"OPS_MISSION_{pid}")
         return True
 
     # -- keys ---------------------------------------------------------------------
-    def key(self, k):
+    def key(self, k, scenario=None):
         if k in keymap.CONTEXT_BINDINGS_KEYS:
             if k == 'x':
                 return self._cycle_sector(-1)
             if k == 'z':
                 return self._cycle_sector(1)
-            return self._run_sector_action({'a': 1, 'n': 2, 'w': 3}[k])
+            return self._run_sector_action({'a': 1, 'n': 2, 'w': 3}[k], scenario)
         if k in keymap.NEW_BINDINGS_KEYS:
-            return self._new_key(k)
+            return self._new_key(k, scenario)
         if k not in ('f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9'):
             return False
         if k == 'f9':
@@ -356,13 +374,16 @@ class OpsOverlay:
             self.notify(f"F9 - Use-case {self.uc_index % len(self.use_cases) + 1}/{len(self.use_cases)}: {s.title}  [{s.group}/{s.sector}]  - F1 = launch")
             return True
         eng = self._ensure()
-        if k not in ('f1', 'f5') and not self.active:
-            if not self._launch(eng):
-                return True
+        needs_mission = k in ('f3', 'f4', 'f6', 'f8') if scenario else k not in ('f1', 'f5')
+        if needs_mission and not self.active:
+            if not self._start_for_test(eng, scenario):
+                return scenario is None
             self.notify(f"Auto-started mission ({self.current_plugin()}) so {k.upper()} has something to act on")
         if k == 'f1':
             self._launch(eng)
         elif k == 'f2':
+            if scenario:
+                self._restore_links_after(scenario, eng)
             cut = eng.ground_link_up or not eng.cut_gps_all
             eng.cut_ground_link(cut); eng.cut_gps(cut); eng.uplink_up = not cut
             self.notify("F2 — GPS + Ground Link CUT: swarm continues on VIO + UWB mesh" if cut else "F2 — GPS + Ground Link RESTORED")
@@ -372,6 +393,15 @@ class OpsOverlay:
             tid = f"T{self._threat_n}"
             p = (random.uniform(-8, 8), random.uniform(-8, 8))
             eng.spawn_threat(p, vel=(random.uniform(-0.2, 0.2), random.uniform(-0.2, 0.2)), tid=tid)
+            if scenario:
+                scenario.cleanup.callback(self._end_contact, tid)
+                scenario.targets = lambda: (
+                    a.d for a in eng.agents.values()
+                    if any(task.startswith(f'shadow-{tid}-') for task in a.my)
+                )
+                scenario.live_action = lambda: (
+                    f"Contact {tid} - {sum(1 for _ in scenario.targets())} aircraft assigned"
+                )
             if self.threat_visual:
                 self.threat_visual(p)
             self.notify(f"F3 — Threat {tid} spawned: bidding -> 2 shadow drones (standoff {eng.cfg.standoff:.0f} m)")
@@ -380,28 +410,50 @@ class OpsOverlay:
             fl = [d for d in self.drones if d.state == 'flying' and not d.compromised]
             if len(fl) < 3:
                 self.notify("F4 - need at least 3 flying drones")
-                return True
+                return scenario is None
             v = random.choice(fl)
             if not self._kill_toggle:
                 eng.kill(v.id)
                 if self.on_kill:
-                    self.on_kill(v)
+                    if scenario is None:
+                        self.on_kill(v)
+                    else:
+                        self.on_kill(v, scenario)
                 self.notify(f"F4 — Drone D{v.id} KILLED: peers detect in under 1 s, task re-auctioned")
             else:
                 eng.hack(v.id, offset=(15.0, 0.0))
+                if scenario:
+                    for agent in eng.agents.values():
+                        agent.cleared.pop('FAKE-GHOST', None)
+                    scenario.cleanup.callback(self._end_contact, 'FAKE-GHOST')
+                    scenario.cleanup.callback(setattr, eng.agents[str(v.id)], 'captured', None)
+                    scenario.targets = lambda: (v,)
+                    scenario.live_action = lambda: (
+                        f"D{v.id} {'quarantined by the trust checks' if v.compromised else 'under peer trust review'}"
+                    )
                 self.notify(f"F4 — Drone D{v.id} HACKED (valid key, lying): reputation -> quorum -> key revocation")
             self._kill_toggle = not self._kill_toggle
         elif k == 'f5':
+            self.cancel_takeoff_queue()
             for d in self.drones:
                 d.start_rth()
             self.notify("F5 — RTH: returning to base, data sync on landing")
         elif k == 'f6':
             fl = [d for d in self.drones if d.state == 'flying' and any(t for t in eng.agents[str(d.id)].my)]
-            for d in random.sample(fl, min(2, len(fl))):
-                d.battery = min(d.battery, config.OPS_SWAP_BATTERY - 1)
-            self.notify("F6 — Battery stress on 2 drones: release task -> RTH, relief claims it")
+            targets = random.sample(fl, min(2, len(fl)))
+            if not targets:
+                self.notify("F6 - No flying task holders for the rotation test")
+                return scenario is None
+            self._stress_batteries(targets, eng, scenario)
+            self.notify(f"F6 - Battery rotation requested for {len(targets)} aircraft")
         elif k == 'f7':
-            eng.online_mode = self._modes[(self._modes.index(eng.online_mode) + 1) % 3]
+            if scenario:
+                self._restore_links_after(scenario, eng)
+                self._gateway_test_index = (self._gateway_test_index + 1) % len(self._modes)
+                eng.online_mode = self._modes[self._gateway_test_index]
+                self.mesh_tdma_enabled = eng.online_mode == 'OFFLINE'
+            else:
+                eng.online_mode = self._modes[(self._modes.index(eng.online_mode) + 1) % len(self._modes)]
             self.notify(f"F7 — Mode: {eng.online_mode} ({'P2P mesh only' if eng.online_mode == 'OFFLINE' else 'gateway uplink'})")
         elif k == 'f8':
             pid = self.current_plugin()
@@ -409,19 +461,80 @@ class OpsOverlay:
             kind = sector_demo.pick_kind(spec, self._anom_i)
             self._anom_i += 1
             p = sector_demo.anomaly_spot(self._mission, extent=14.0)
-            eng.spawn_anomaly(p, kind=kind)
+            aid = eng.spawn_anomaly(p, kind=kind)
             if self.spawn_marker:
-                try:
-                    self.spawn_marker(p, kind)
-                except TypeError:
-                    self.spawn_marker(p)
+                if scenario:
+                    self.spawn_marker(p, kind, scenario)
+                else:
+                    try:
+                        self.spawn_marker(p, kind)
+                    except TypeError:
+                        self.spawn_marker(p)
+            if scenario:
+                scenario.cleanup.callback(eng.remove_anomaly, aid)
+                scenario.targets = lambda: (a.d for a in eng.agents.values() if aid in a.anom_seen)
+                scenario.live_action = lambda: (
+                    f"{kind.replace('_', ' ').title()} - "
+                    f"{sum(1 for _ in scenario.targets())} aircraft confirmed detection"
+                )
             self.notify(f"F8 — {kind.upper()} planted" + (f" [{spec.sector}]" if spec else "") + ": fly-over -> alert + photo + location")
         return True
 
-    def _new_key(self, k):
-        eng = self._ensure()
-        if not self.active and not self._launch(eng):
+    def _start_for_test(self, eng, scenario):
+        if scenario and self._mission is not None:
+            self.active = True
             return True
+        return self._launch(eng, relaunch=scenario is None)
+
+    def _end_contact(self, tid):
+        eng = self.engine
+        eng.clear_threat(tid)
+        for agent in eng.agents.values():
+            # Use the agent's existing expiry path to drop its roles and ignore late echoes.
+            if tid in agent.threat_est or tid in agent.threat_roles:
+                agent._clear_threat(tid, eng.t)
+            else:
+                agent.cleared[tid] = eng.t
+        if self.threat_visual:
+            self.threat_visual(None)
+
+    def _restore_links_after(self, scenario, eng):
+        flags = [(d, d.gnss_denied) for d in self.drones]
+        settings = eng.ground_link_up, eng.cut_gps_all, eng.uplink_up, eng.online_mode, self.mesh_tdma_enabled
+
+        def restore():
+            eng.ground_link_up, eng.cut_gps_all, eng.uplink_up, eng.online_mode, self.mesh_tdma_enabled = settings
+            for drone, denied in flags:
+                drone.gnss_denied = denied
+            self._scheduled_mesh_packets = ()
+
+        scenario.cleanup.callback(restore)
+
+    def _stress_batteries(self, targets, eng, scenario):
+        # A committed rotation remains a mission event. Cancel an unused simulated debit.
+        def restore_unused_debit(drone, debit):
+            if drone.state == 'flying':
+                drone.battery = min(100.0, drone.battery + debit)
+
+        for drone in targets:
+            before = drone.battery
+            drone.battery = min(before, eng.cfg.swap_pct - 1.0)
+            if scenario:
+                scenario.cleanup.callback(restore_unused_debit, drone, before - drone.battery)
+        if scenario:
+            scenario.targets = lambda: targets
+            scenario.live_action = lambda: (
+                f"{len(targets)} aircraft stressed - "
+                f"{sum(d.state in ('rth', 'landing', 'landed') for d in targets)} rotating"
+            )
+
+    def _new_key(self, k, scenario=None):
+        eng = self._ensure()
+        if not self.active and (scenario is None or k == 'b'):
+            if not self._start_for_test(eng, scenario):
+                return scenario is None
+        if scenario and k in ('i', 'q', 'v'):
+            self._restore_links_after(scenario, eng)
         if k == 'i':
             eng.online_mode = 'OFFLINE' if eng.online_mode != 'OFFLINE' else 'AUTO'
             eng.uplink_up = True
@@ -442,11 +555,18 @@ class OpsOverlay:
             reserves = [d for d in self.drones if d.state in ('grounded', 'landed')]
             if not reserves:
                 self.notify("S - No grounded or landed reserve node is available to join")
-                return True
+                return scenario is None
             reserve = min(reserves, key=lambda d: (d.battery < eng.cfg.reserve_min_pct, d.id))
+            if reserve.battery < eng.cfg.reserve_min_pct:
+                self.notify(f"S - D{reserve.id} cannot join: reserve requires at least {eng.cfg.reserve_min_pct:.0f}% battery")
+                return scenario is None
             if not self._join_mesh_node(reserve.id):
                 self.notify(f"S - D{reserve.id} rejected by authenticated mesh join")
-                return True
+                return scenario is None
+            if scenario:
+                scenario.cleanup.callback(setattr, self, 'mesh_tdma_enabled', self.mesh_tdma_enabled)
+                scenario.targets = lambda: (reserve,)
+                scenario.live_action = lambda: f"D{reserve.id} authenticated - {reserve.state.upper()}"
             self.mesh_tdma_enabled = True
             joined = reserve.reactivate() if reserve.state == 'landed' else True
             if reserve.state == 'grounded':
@@ -456,16 +576,12 @@ class OpsOverlay:
             else:
                 self.notify(f"S - D{reserve.id} cannot join: battery below safe launch threshold")
         elif k == 'r':
-            self._rth_queue = [d for d in self.drones if d.state == 'flying']
-            self._rth_queue.sort(key=lambda d: d.id)
-            self.landing_queue = LandingQueue(spacing_s=0.75)
-            for drone in self._rth_queue:
-                self.landing_queue.enqueue(drone.id, operation='landing')
-            self._rth_slot_timer = 0.0
-            self._service_rth_queue(0.0)
-            total = len(self._rth_queue) + sum(d.state == 'rth' for d in self.drones)
-            self.notify(f"R - Staggered RTH queued for {total} aircraft")
+            self.request_staggered_rth()
         elif k == 'd':
+            if scenario:
+                for drone in self.drones:
+                    scenario.cleanup.callback(set_vehicle_profile, drone, drone.vehicle_profile)
+                scenario.targets = lambda: self.drones
             self._vehicle_profile_index = (self._vehicle_profile_index + 1) % len(self._vehicle_profiles)
             profile = self._vehicle_profiles[self._vehicle_profile_index]
             for drone in self.drones:
@@ -476,13 +592,28 @@ class OpsOverlay:
                           self.engine.agents[str(d.id)].my]
             if not candidates:
                 self.notify("B - No flying task-carrying node is available for battery rotation")
-                return True
+                return scenario is None
             victim = min(candidates, key=lambda d: d.battery)
-            victim.battery = min(victim.battery, eng.cfg.swap_pct - 1.0)
+            self._stress_batteries((victim,), eng, scenario)
             self.notify(f"B - D{victim.id} battery stress; task release and reserve relay enabled")
         return True
 
-    def _service_rth_queue(self, dt):
+    def request_staggered_rth(self):
+        self.cancel_takeoff_queue()
+        self._rth_queue = sorted((d for d in self.drones if d.state == 'flying'), key=lambda d: d.id)
+        self.landing_queue = LandingQueue(spacing_s=0.75)
+        for drone in self._rth_queue:
+            self.landing_queue.enqueue(drone.id, operation='landing')
+        self._rth_slot_timer = 0.0
+        self.service_flight_queues(0.0)
+        total = len(self._rth_queue) + sum(d.state == 'rth' for d in self.drones)
+        self.notify(f"R - Staggered RTH queued for {total} aircraft")
+
+    def cancel_takeoff_queue(self):
+        self._takeoff_queue.clear()
+        self.takeoff_scheduler = LandingQueue(spacing_s=0.75)
+
+    def service_flight_queues(self, dt):
         self._sim_time += max(0.0, dt)
         while self._takeoff_queue:
             node_id = self.takeoff_scheduler.next_due(self._sim_time, operation='takeoff')
@@ -491,7 +622,7 @@ class OpsOverlay:
             drone = self._takeoff_queue.pop(0)
             if str(drone.id) != node_id:
                 raise RuntimeError('takeoff queue order diverged from launch queue')
-            if not drone.reactivate():
+            if drone.battery <= self.engine.cfg.swap_pct or not drone.reactivate():
                 self.notify(f"Takeoff queue - D{drone.id} could not reactivate")
         if self._rth_queue:
             node_id = self.landing_queue.next_due(self._sim_time, operation='landing')
@@ -505,13 +636,20 @@ class OpsOverlay:
                 self._rth_slot_timer = max(0.0, self._rth_slot_timer - dt)
 
     # -- per frame ----------------------------------------------------------------
-    def pre(self, dt):
+    def pre(self, dt, *, service_queues=True):
         """Decisions + messaging. Caller then moves drones."""
         self._last_dt = max(0.0, dt)
-        self._service_rth_queue(dt)
+        if service_queues:
+            self.service_flight_queues(dt)
         self.engine.step(dt)
         self._update_fusion_and_autonomy(dt)
         self._schedule_mesh_state()
+
+    def update_standby_telemetry(self, dt):
+        self._last_dt = max(0.0, dt)
+        self._update_fusion_and_autonomy(dt)
+        self._schedule_mesh_state()
+        self.engine._update_online()
 
     def post(self, dt):
         self.engine.post(dt)

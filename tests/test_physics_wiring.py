@@ -1,9 +1,11 @@
-"""apply_gravity_correction / apply_sensor_noise ab sach mein call hote hain aur sahi physics karte hain."""
-import os, sys, re, random, statistics
+"""Check the live 6DoF wiring, legacy vertical physics, and sensor noise."""
+import os, sys, random, statistics
+from types import SimpleNamespace
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from ursina import Vec3
 import config
 from physics import apply_gravity_correction, apply_sensor_noise, thrust_factor
+from drone import Drone
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 
@@ -12,9 +14,18 @@ def _src(name):
     return open(os.path.join(ROOT, name), encoding='utf-8').read()
 
 
-def test_functions_are_actually_called():
-    assert 'apply_gravity_correction(self, dt)' in _src('drone.py')
-    assert _src('drone.py').count('apply_gravity_correction(self, dt)') >= 2     # flying + rth
+def test_live_6dof_tracks_z_motion_and_holds_y_altitude():
+    drone = SimpleNamespace(
+        position=Vec3(0, 4, 0), velocity=Vec3(0, 0, 0), target_flight_height=4.0,
+        vehicle_profile='QUADCOPTER', dynamics_6dof=None, attitude=(0.0, 0.0, 0.0),
+        angular_rates=(0.0, 0.0, 0.0),
+    )
+    for _ in range(120):
+        drone.velocity.z = 2.0
+        Drone._move_with_6dof(drone, 1 / 60)
+    assert drone.position.z > 1.0
+    assert abs(drone.position.y - drone.target_flight_height) < 0.15
+    assert _src('drone.py').count('self._move_with_6dof(dt, wind_force)') == 2
     assert 'apply_sensor_noise(' in _src('navigation.py')
 
 

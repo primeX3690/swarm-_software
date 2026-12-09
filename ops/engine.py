@@ -738,6 +738,7 @@ class OpsEngine:
         self.cloud = []
         self.threats = {}
         self.world_anomalies = []
+        self._anomaly_number = 0
         self.responder_slots = responder_slots
         self.ground_link_up = True
         self.cut_gps_all = False
@@ -865,9 +866,13 @@ class OpsEngine:
         self.threats.pop(tid, None)
 
     def spawn_anomaly(self, pos, kind='intruder'):
-        aid = f"A{len(self.world_anomalies) + 1}"
+        self._anomaly_number += 1
+        aid = f"A{self._anomaly_number}"
         self.world_anomalies.append({'id': aid, 'pos': list(pos), 'kind': kind})
         return aid
+
+    def remove_anomaly(self, aid):
+        self.world_anomalies[:] = [anomaly for anomaly in self.world_anomalies if anomaly['id'] != aid]
 
     def kill(self, did, sync_first=True):
         d = self.by_id.get(str(did))

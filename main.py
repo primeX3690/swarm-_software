@@ -21,7 +21,7 @@
 # 14. Jammer: spectrum.py — link budget, shared-key FHSS, spot/sweep/barrage/follower jammer, AFH;
 #     jammed links band (mesh sync, cooperative ranging, comm-lines). 'U' key jammer type cycle karta hai.
 # 15. DAG events Ed25519-signed (crypto_identity.py); 'J' ab sahi-hash-wali FORGED event inject karta hai.
-# 16. physics.apply_gravity_correction (vertical thrust dynamics) + apply_sensor_noise ab wired hain.
+# 16. Live altitude hold uses 6DoF dynamics and navigation still applies sensor noise.
 # 17. Mode B: sirf adaptive agent velocity set karta hai (mode_b.py random-walk ab call nahi hota).
 # 12. Mode B 'visited_new' heatmap ON hone par hi kaam karta tha, 'J' dobara dabane par
 #     jammer band nahi hota tha, threat-pulse time.dt (~0.016) se chalta tha (pulse nahi hota tha).
@@ -31,8 +31,11 @@ import os
 import random
 import time as pytime
 
+import config
+
 from ursina import (
-    Ursina, Entity, EditorCamera, Text, color, camera, window, time, Vec3, destroy, Mesh, invoke,
+    Ursina, Button, Entity, EditorCamera, Text, color, camera, window, time, Vec3, destroy, Mesh,
+    held_keys,
 )
 
 from config import (
@@ -65,7 +68,8 @@ from obstacle import create_obstacle, avoid_obstacle, deflect_target
 from threat import create_threat, flee_threat, surround_threat
 from jammer import create_jammer_zone, update_signal
 from ops.ursina_bridge import OpsOverlay      # v3: mission-ops overlay (F1-F9), see ops/ursina_bridge.py
-from ops.keymap import legend_lines
+from ops.keymap import SCENARIO_NAMES, legend_lines
+from ops.scenario_controller import ScenarioController
 
 
 # ------------------------------------------------
@@ -100,7 +104,11 @@ camera.rotation_x = 55
 camera.fov = 80
 
 heatmap_cells, heatmap_visits, heatmap_cell_size = create_heatmap_grid()
-heatmap_on = False
+heatmap_on = True
+covered_cells = set()
+waypoints_on = False
+waypoint_path = None
+waypoint_mesh = Entity(color=color.rgba(0.4, 0.9, 1, 0.65), enabled=False)
 
 obstacle_entity = create_obstacle()
 threat_entity = create_threat()
@@ -150,7 +158,9 @@ patrol_radius = 12
 patrol_speed = 0.4
 
 obstacle_on = False
-threat_state = 'off'         # 'off', 'flee', 'surround'
+threat_state = 'off'
+scenarios = ScenarioController()
+notification_until = 0.0
 
 sync_timer = 0
 dag_nodes = 0
@@ -161,7 +171,7 @@ dag_status = "VALID"
 # ------------------------------------------------
 mode_label = Text(text="MODE A — Collective Brain (Boids)", position=(-0.85, 0.45), scale=1.3, color=color.cyan)
 info_label = Text(
-    text="M=Mode 1-4=Formation O=Obstacle T=Flee Y=Surround K=Kill H=Heatmap L=Land J=Jammer U=JamType G=GNSS E=NavError C=Camera P=14-point proof",
+    text="M Mode | 1-4 Formation | E Nav error | C Camera | P Proof",
     position=(-0.85, 0.40), scale=0.7, color=color.white,
 )
 fkeys_label = Text(
@@ -169,7 +179,6 @@ fkeys_label = Text(
     position=(-0.85, -0.46), scale=0.55, color=color.yellow,
 )
 count_label = Text(text=f"Active Drones: {len(drones)}", position=(-0.85, 0.36), scale=0.8, color=color.light_gray)
-status_label = Text(text="Obstacle: OFF | Threat: OFF", position=(-0.85, 0.32), scale=0.8, color=color.orange)
 ledger_label = Text(text="Mesh Ledger: syncing...", position=(-0.85, 0.28), scale=0.75, color=color.lime)
 network_label = Text(text="Network: 100% reliable", position=(-0.85, 0.24), scale=0.75, color=color.orange)
 security_label = Text(text="Compromised Units: 0", position=(-0.85, 0.20), scale=0.75, color=color.red)
@@ -178,8 +187,11 @@ nav_label = Text(text="NAV: -", position=(-0.85, 0.12), scale=0.75, color=color.
 ops_label = Text(text="", position=(-0.85, 0.06), scale=0.7, color=color.lime)     # v3 ops HUD (F1-F9)
 proof_label = Text(text="", position=(0.15, 0.34), scale=0.75, color=color.white, background=True)
 proof_label.enabled = False
-notification_label = Text(text="", position=(0, -0.3, 0), origin=(0, 0), scale=1.4, color=color.yellow, background=True)
-threat_alert = Text(text="", position=(-0.15, 0.48), scale=1.5, color=color.red, origin=(0, 0))
+notification_label = Text(text="", position=(0, -0.32, 0), origin=(0, 0), scale=1.05, color=color.yellow, background=True)
+sector_banner = Text(text="", position=(0, 0.48), origin=(0, 0.5), scale=1, color=color.white, background=True)
+test_banner = Text(text="", position=(0, 0.445), origin=(0, 0.5), scale=1.24, color=color.orange, background=True)
+action_banner = Text(text="", position=(0, 0.403), origin=(0, 0.5), scale=0.84, color=color.white, background=True)
+scenario_leds = {}
 
 # live comm-links: ab ek hi Mesh entity (pehle har link ke liye alag Entity banti/destroy hoti thi)
 comm_mesh_entity = Entity(color=color.rgba(0, 1, 100 / 255, 0.47))
@@ -205,13 +217,9 @@ def _camera_follow(dt):
 
 
 def show_notification(message):
+    global notification_until
     notification_label.text = message
-    notification_label.color = color.red
-    invoke(clear_notification, delay=2.5)
-
-
-def clear_notification():
-    notification_label.text = ""
+    notification_until = pytime.monotonic() + 2.5
 
 
 def sync_and_learn(drone_a, drone_b):
@@ -298,6 +306,8 @@ def draw_links(links):
 # Main update loop
 # ------------------------------------------------
 def _ops_threat_visual(pos):
+    if threat_state != 'off':
+        return
     if pos is None:
         threat_entity.enabled = False
     else:
@@ -305,10 +315,12 @@ def _ops_threat_visual(pos):
         threat_entity.position = Vec3(pos[0], 1, pos[1])
 
 
-def _ops_marker(pos, kind=''):
+def _ops_marker(pos, kind='', scenario=None):
     from evidence import CRITICAL_KINDS
     m = Entity(model='cube', color=color.red if kind in CRITICAL_KINDS else color.orange,
                scale=0.6, position=Vec3(pos[0], 0.3, pos[1]))
+    if scenario is not None:
+        scenario.cleanup.callback(destroy, m)
     if kind:                                   # floating label; kuch fail ho to marker phir bhi dikhta rahe
         try:
             Text(text=kind.replace('_', ' '), parent=m, y=3, scale=10, billboard=True, origin=(0, 0), color=color.white)
@@ -316,17 +328,264 @@ def _ops_marker(pos, kind=''):
             pass
 
 
-def _ops_on_kill(victim):
+def _ops_on_kill(victim, scenario=None):
     network.drop_drone(victim)
     if victim in drones:
         drones.remove(victim)
-    destroy(victim)
     count_label.text = f"Active Drones: {len(drones)}"
+    if scenario is None:
+        destroy(victim)
+        return
+    victim.color = color.red
+    victim.label.text = f"D{victim.id} | FAILED"
+    scenario.cleanup.callback(destroy, victim)
+
+    def descend(dt):
+        victim.y = max(0.3, victim.y - config.LANDING_SPEED * dt)
+        if not ops.active:
+            scenario.action = f"D{victim.id} failed - remaining aircraft continue autonomous scan"
+            return
+        detected = str(victim.id) in ops.engine.metrics['lost_detect']
+        scenario.action = (f"D{victim.id} loss detected - peers are reallocating unfinished tasks"
+                           if detected else f"D{victim.id} failed - waiting for peer loss detection")
+
+    scenario.targets = lambda: (victim,)
+    scenario.tint = (1.0, 0.2, 0.15)
+    scenario.update_visuals.append(descend)
 
 
 ops = OpsOverlay(drones, show_notification, log_mission_event, hud_label=ops_label,
                  threat_visual=_ops_threat_visual, spawn_marker=_ops_marker, on_kill=_ops_on_kill,
                  key_legend_label=fkeys_label)
+
+def _own_entity(scenario, **kwargs):
+    entity = Entity(**kwargs)
+    scenario.cleanup.callback(destroy, entity)
+    return entity
+
+
+def _flying():
+    return [d for d in drones if d.state == 'flying' and not d.compromised]
+
+
+def _clear_obstacle():
+    global obstacle_on
+    obstacle_on = obstacle_entity.enabled = False
+
+
+def _clear_manual_threat():
+    global threat_state
+    threat_state = 'off'
+    threat_entity.enabled = False
+
+
+def _test_gust():
+    return Vec3(2.1 * math.cos(sim_time), 1.3 * math.sin(sim_time * 3), 2.1 * math.sin(sim_time))
+
+
+def _activate_scenario(scenario):
+    global obstacle_on, threat_state
+    key = scenario.key
+    scenario.targets = _flying
+    if key in ('j', 'u'):
+        jam = spectrum.jammer
+        if key == 'u':
+            jam.mode = JAMMER_MODES[(JAMMER_MODES.index(jam.mode) + 1) % len(JAMMER_MODES)]
+        spectrum.jammer_active = jammer_zone.enabled = True
+        scenario.cleanup.callback(setattr, spectrum, 'jammer_active', False)
+        scenario.cleanup.callback(setattr, jammer_zone, 'enabled', False)
+        flying = _flying()
+        if key == 'j' and flying:
+            inject_forged_event(random.choice(flying))
+        log_mission_event("JAMMER_DETECTED")
+        scenario.targets = lambda: (d for d in drones if d.state == 'flying' and d.gnss_jammed)
+        scenario.live_action = lambda: (
+            f"{jam.mode.upper()} - {sum(1 for _ in scenario.targets())} GPS-denied aircraft "
+            "on dead reckoning and available mesh links"
+        )
+    elif key == 'f':
+        flying = _flying()
+        if not flying:
+            show_notification("F - GNSS spoof test needs a flying aircraft")
+            return False
+        ops._ensure()
+        target = flying[0]
+        original = getattr(target, 'gnss_spoof', None)
+        offset = Vec3(4, 0, 4)
+        target.gnss_spoof = offset
+        scenario.cleanup.callback(setattr, target, 'gnss_spoof', original)
+        wave = _own_entity(scenario, model='sphere', color=color.rgba(0.8, 0.3, 1.0, 0.28))
+        scenario.targets = lambda: (target,)
+
+        def draw_wave(dt):
+            wave.position = target.position + offset
+            wave.scale = 1.5 + 0.55 * math.sin(sim_time * 5)
+            scenario.tint = (1.0, 0.35, 0.44) if target.nav.guard.suspect else (0.8, 0.4, 1.0)
+
+        scenario.update_visuals.append(draw_wave)
+        scenario.live_action = lambda: (
+            f"D{target.id} - " + ("GNSS isolated by sensor cross-check" if target.nav.guard.suspect
+                                 else "simulated fix under sensor cross-check")
+        )
+    elif key == 'o':
+        obstacle_on = obstacle_entity.enabled = True
+        scenario.cleanup.callback(_clear_obstacle)
+        pos = Vec3(*OBSTACLE_POSITION)
+        flying = _flying()
+        if flying:
+            drone = flying[0]
+            ahead = drone.position + Vec3(drone.velocity.x, 0, drone.velocity.z) * 2.4
+            limit = GROUND_SIZE / 2 - config.OBSTACLE_RADIUS - 2
+            pos = Vec3(max(-limit, min(limit, ahead.x)), ahead.y, max(-limit, min(limit, ahead.z)))
+        scenario.update_visuals.append(
+            lambda dt: setattr(obstacle_entity, 'position', pos + Vec3(math.sin(sim_time) * 1.5, 0, 0))
+        )
+        scenario.targets = lambda: (
+            d for d in _flying()
+            if 0 < (nav_pos(d) - obstacle_entity.position).length() < config.OBSTACLE_RADIUS + 1.5
+        )
+        scenario.live_action = lambda: (
+            f"Moving obstacle - avoidance active near {sum(1 for _ in scenario.targets())} aircraft"
+        )
+        log_mission_event("OBSTACLE_ON")
+    elif key in ('t', 'y'):
+        threat_state = 'flee' if key == 't' else 'surround'
+        threat_entity.position = Vec3(*THREAT_POSITION)
+        threat_entity.enabled = True
+        scenario.cleanup.callback(_clear_manual_threat)
+        scenario.action = f"Aircraft steering in {threat_state} mode"
+        log_mission_event(f"THREAT_{threat_state.upper()}")
+    elif key == '5':
+        gust_marker = _own_entity(scenario, color=color.rgba(0.35, 0.85, 1, 0.85))
+
+        def draw_wind(dt):
+            force = _test_gust()
+            vertices = []
+            for x in (-8, 0, 8):
+                start = Vec3(x, 3, 0)
+                vertices.extend((start, start + force * 1.4))
+            gust_marker.model = _line_segments(vertices, 3)
+
+        scenario.update_visuals.append(draw_wind)
+        scenario.live_action = lambda: f"Simulated gust {_test_gust().length():.1f} m/s^2 - 6DoF altitude hold active"
+    elif key == 'g':
+        for drone in drones:
+            scenario.cleanup.callback(setattr, drone, 'gnss_denied', drone.gnss_denied)
+            drone.gnss_denied = True
+        scenario.action = "GNSS manually denied - onboard dead reckoning and available peer ranging"
+        log_mission_event("GNSS_DENIED_ON")
+    elif key == 'k':
+        return ops.kill_random(scenario)
+    else:
+        if not ops.key(key, scenario):
+            return False
+        scenario.action = notification_label.text
+        if key in ('a', 'n', 'w'):
+            _show_sector_action(scenario)
+        elif key in ('f2', 'q', 'v', 'i', 'f7'):
+            scenario.live_action = _live_link_action
+    return True
+
+
+def _live_link_action():
+    eng = ops.engine
+    if eng.cut_gps_all:
+        cut = "GPS cut" if eng.ground_link_up else "GPS and ground link cut"
+        return f"{cut} - dead reckoning and available peer ranging"
+    if not eng.ground_link_up:
+        autonomy = sum(getattr(d, 'autonomy_mode', None) == 'EDGE_AUTONOMOUS' for d in drones)
+        return f"Ground link cut - {autonomy} edge-autonomous aircraft"
+    return f"{eng.online_mode} - {'gateway active' if eng.online else 'local mesh'}, TDMA {'on' if ops.mesh_tdma_enabled else 'off'}"
+
+
+def _line_segments(vertices, thickness):
+    return Mesh(vertices=vertices, triangles=[(i, i + 1) for i in range(0, len(vertices), 2)],
+                mode='line', thickness=thickness)
+
+
+def _show_sector_action(scenario):
+    result = ops._last_sector_result
+    scenario.targets = lambda: ()
+    if scenario.key == 'w':
+        ids = set(result.values()) if isinstance(result, dict) else {node for pair in result for node in pair}
+        scenario.targets = lambda: (d for d in drones if str(d.id) in ids)
+        return
+    if isinstance(result, dict):
+        scout = result.get('lead_scout')
+        scenario.targets = lambda: (d for d in drones if str(d.id) == scout)
+        route = result.get('route', ())
+        lines = [(Vec3(*a), Vec3(*b)) for a, b in zip(route, route[1:])]
+    else:
+        paths = result if scenario.key == 'a' else (result,)
+        lines = []
+        for path in paths:
+            points = [Vec3(x, 0.22, z) for x, z in path]
+            lines.extend(zip(points, points[1:] + points[:1]))
+        if lines:
+            scenario.targets = _flying
+    if lines:
+        _own_entity(scenario, model=_line_segments([p for line in lines for p in line], 3),
+                    color=color.orange)
+
+
+def _render_scenario():
+    scenario = scenarios.active_scenario
+    targets = {d.id: d for d in scenario.targets()} if scenario else {}
+    for drone_id in scenario_leds.keys() - targets.keys():
+        destroy(scenario_leds.pop(drone_id))
+    for drone_id, drone in targets.items():
+        if drone_id not in scenario_leds:
+            scenario_leds[drone_id] = Entity(model='sphere', scale=0.2, unlit=True)
+        led = scenario_leds[drone_id]
+        led.position = drone.position + Vec3(0, 0.4, 0)
+        led.color = color.rgba(*scenario.tint, 1)
+    selected = ops._current_spec()
+    sector_banner.text = f"SECTOR: {selected.title}" if selected else "SECTOR: Free flight"
+    if ops.active and selected and ops.launched_plugin != selected.id:
+        launched = ops._plugin_specs.get(ops.launched_plugin)
+        if launched:
+            sector_banner.text = f"SECTOR: {launched.title} | Preview: {selected.title}"
+    test_banner.text = f"ACTIVE TEST: {scenario.name.upper()}" if scenario else "NORMAL AUTONOMOUS SCAN"
+    if scenario:
+        action_banner.text = scenario.live_action() if scenario.live_action else scenario.action
+    else:
+        returning = sum(d.state in ('rth', 'landing') for d in drones)
+        action_banner.text = f"{returning} aircraft returning or landing" if returning else "Coverage tracking active"
+    controls.x = window.aspect_ratio / 2 - 0.11
+
+
+def _highlight_controls():
+    scenario = scenarios.active_scenario
+    for key, button in scenario_buttons.items():
+        button.color = color.rgba(0.44, 0.26, 0.12, 1) if scenario and key == scenario.key else control_color
+
+
+def _render_waypoints():
+    global waypoint_path
+    if not waypoints_on or not ops.engine:
+        waypoint_mesh.enabled = False
+        return
+    agent = next((a for a in ops.engine.agents.values() if a.mission and a.d.state != 'destroyed'), None)
+    paths = tuple(tuple(task.waypoints) for task in agent.tasks.values() if task.waypoints) if agent else ()
+    if paths != waypoint_path:
+        vertices = [
+            Vec3(x, 0.11, z)
+            for path in paths for segment in zip(path, path[1:]) for x, z in segment
+        ]
+        if vertices:
+            waypoint_mesh.model = _line_segments(vertices, 2)
+        waypoint_path = paths
+    waypoint_mesh.enabled = any(len(path) > 1 for path in paths)
+
+
+def _apply_scenario_steering(drone, index):
+    if obstacle_on:
+        avoid_obstacle(drone, obstacle_entity.position)
+    if threat_state == 'flee':
+        flee_threat(drone, Vec3(*THREAT_POSITION))
+    elif threat_state == 'surround':
+        surround_threat(drone, Vec3(*THREAT_POSITION), index, len(drones))
+
 
 gcs_telemetry = None
 if os.environ.get('SWARMOS_GCS_URL'):
@@ -343,21 +602,27 @@ def update():
     _camera_follow(dt)
     wind.update(dt, WIND_CHANGE_INTERVAL)
     wind_force = wind.get_force()
-
-    # Threat alert — pulsing effect (BUGFIX: pehle time.dt use hota tha jo ~0.016 hai, pulse nahi hota tha)
+    scenario = scenarios.active_scenario
+    gust_test = scenario is not None and scenario.key == '5'
+    if gust_test:
+        wind_force += _test_gust()
+    if scenario:
+        for update_visual in scenario.update_visuals:
+            update_visual(dt)
+    if pytime.monotonic() > notification_until:
+        notification_label.text = ""
     if threat_state != 'off':
         pulse = abs(math.sin(pytime.time() * 5))
-        threat_alert.text = f" !! THREAT DETECTED — Mode: {threat_state.upper()}"
-        threat_alert.color = color.rgba(1, 30 / 255, 30 / 255, 0.6 + pulse * 0.4)
         threat_entity.scale = 1.2 + pulse * 0.4
-    else:
-        threat_alert.text = ""
 
-    if ops.active:                    # v3: decentralized mission ops drive the swarm (F1); Mode A/B + formation keys pause
-        ops.pre(dt)
-        for d in drones:
+    ops.service_flight_queues(dt)
+    if ops.active:
+        ops.pre(dt, service_queues=False)
+        for idx, d in enumerate(drones):
+            if d.state == 'flying':
+                _apply_scenario_steering(d, idx)
             d.move(dt, wind_force)
-    elif formation_mode:
+    elif formation_mode and threat_state == 'off':
         if not formation_offsets or len(formation_offsets) != len(drones):
             formation_offsets = get_formation_offsets(current_formation, len(drones))
 
@@ -374,12 +639,12 @@ def update():
             target = anchor_pos + Vec3(rx, 0, rz)    # world-frame slot
             if obstacle_on:
                 # BUGFIX: formation slot obstacle ke andar ho to bahar dhakelo (pehle '+30% velocity' hack tha)
-                target = deflect_target(target, Vec3(*OBSTACLE_POSITION))
+                target = deflect_target(target, obstacle_entity.position)
             # drone apne BELIEF se slot ki taraf jaata hai (formation.py ko edit kiye bina)
-            move_toward_formation(d, nav_target(d, target), dt)
+            move_toward_formation(d, nav_target(d, target), dt, wind_force if gust_test else None)
             if obstacle_on:
                 before = Vec3(d.velocity.x, d.velocity.y, d.velocity.z)
-                avoid_obstacle(d, Vec3(*OBSTACLE_POSITION))
+                avoid_obstacle(d, obstacle_entity.position)
                 push = d.velocity - before
                 d.position += push * dt
                 d.velocity = before
@@ -398,7 +663,7 @@ def update():
             else:
                 # Mode B: SINGLE planner = adaptive Q-learning agent (random-walk mode_b ab nahi)
                 threat_pos_vec = Vec3(*THREAT_POSITION) if threat_state != 'off' else None
-                obstacle_pos_vec = Vec3(*OBSTACLE_POSITION) if obstacle_on else None
+                obstacle_pos_vec = obstacle_entity.position if obstacle_on else None
 
                 believed = nav_pos(d)
                 cell = cell_index(believed.x, believed.z, heatmap_cell_size)
@@ -412,12 +677,7 @@ def update():
                 if not d.compromised:
                     d.color = color.rgba(*MODE_B_COLOR)
 
-            if obstacle_on:
-                avoid_obstacle(d, Vec3(*OBSTACLE_POSITION))
-            if threat_state == 'flee':
-                flee_threat(d, Vec3(*THREAT_POSITION))
-            elif threat_state == 'surround':
-                surround_threat(d, Vec3(*THREAT_POSITION), idx, len(drones))
+            _apply_scenario_steering(d, idx)
 
             d.move(dt, wind_force)
 
@@ -425,10 +685,13 @@ def update():
     #     aur pheromone ki tarah decay hote hain ---
     for d in drones:
         if d.state == 'flying':
-            record_visit(d.position, heatmap_visits, heatmap_cell_size)
+            cell = record_visit(d.position, heatmap_visits, heatmap_cell_size)
+            if cell is not None:
+                covered_cells.add(cell)
     decay_visits(heatmap_visits, dt, HEATMAP_DECAY_PER_SEC)
     if heatmap_on:
-        render_heatmap(heatmap_cells, heatmap_visits)
+        render_heatmap(heatmap_cells, heatmap_visits, covered_cells)
+    _render_waypoints()
 
     # --- Mesh links (RF-aware) -> navigation -> signal ---
     links = compute_links(sim_time)
@@ -441,11 +704,13 @@ def update():
         px4_shadow.step(dt, gnss_ok=not (drones[0].gnss_denied or drones[0].gnss_jammed))
     if ops.active:
         ops.post(dt)
+    elif ops.engine is not None and scenario and scenario.key in ('v', 'f2', 'i', 'f7', 's'):
+        ops.update_standby_telemetry(dt)
     draw_nav_ghosts()
 
     for d in drones:
         if d.state in ('takeoff', 'flying', 'rth', 'landing'):
-            update_signal(d, dt, spectrum, sim_time)
+            update_signal(d, dt, spectrum, sim_time, rth_on_loss=False)
         drain_battery(d, dt, BATTERY_DRAIN_RATE)
         if d.battery <= BATTERY_LOW_THRESHOLD and d.state == 'flying':
             d.start_rth()
@@ -487,6 +752,7 @@ def update():
         f"NAV: err mean {nav_stats['mean_err']:.2f}m max {nav_stats['max_err']:.2f}m | "
         f"GNSS {nav_stats['gnss']}/{len(drones)} (jammed {nav_stats['jammed']}) | " + (px4_shadow.label() if drones else "")
     )
+    _render_scenario()
 
 
 def engage_formation(shape, label_text, note):
@@ -500,148 +766,132 @@ def engage_formation(shape, label_text, note):
     log_mission_event(f"FORMATION_{shape.upper()}")
 
 
-def input(key):
-    global current_mode, formation_mode, current_formation, formation_offsets
-    global obstacle_on, threat_state, heatmap_on, show_nav_ghosts
+FORMATION_CONTROLS = {
+    '1': ('grid', "FORMATION - Grid", "Grid formation engaged"),
+    '2': ('circle', "FORMATION - Circle", "Circle formation engaged"),
+    '3': ('v', "FORMATION - V Shape", "V formation engaged"),
+    '4': ('expanding_square', "SEARCH - Expanding Square", "Expanding square formation engaged"),
+}
 
-    if ops.key(key):                 # v3: F1-F9 mission-ops triggers
-        if proof_label.enabled:
-            proof_label.text = "\n".join(ops.proof_lines())
+
+def dispatch_control(key):
+    global current_mode, formation_mode, heatmap_on, waypoints_on, show_nav_ghosts
+    if key in SCENARIO_NAMES:
+        scenarios.toggle(key, SCENARIO_NAMES[key], _activate_scenario)
+        scenario = scenarios.active_scenario
+        if scenario:
+            for update_visual in scenario.update_visuals:
+                update_visual(0.0)
+        _highlight_controls()
+        _render_scenario()
         return
 
-    # BUGFIX: 'l' (landing) is list se hata diya — pehle landing dabate hi landing wale drones
-    # turant reactivate ho jaate the (landing cancel).
-    if key == 'p':
+    if key in ('f1', 'f5', 'f9', 'x', 'z', 'l', 'r', 'm') or key in FORMATION_CONTROLS:
+        scenarios.clear()
+        _highlight_controls()
+    if key == 'r':
+        ops.request_staggered_rth()
+    elif ops.key(key):
+        if proof_label.enabled:
+            proof_label.text = "\n".join(ops.proof_lines())
+        _refresh_context_buttons()
+    elif key == 'p':
         proof_label.enabled = not proof_label.enabled
         if proof_label.enabled:
             proof_label.text = "\n".join(ops.proof_lines())
-        return
-
-    if key == 'c':
+    elif key == 'c':
         ops.request_frame()
-        show_notification("C - Camera re-framed on the arena")
-        return
-
-    if key in ('m', '1', '2', '3', '4', 'o', 't', 'y') and ops.active:
-        ops.stop()                   # manual Mode A/B + formation keys take over (before: they were silently ignored while ops ran)
-
-    if key in ('m', '1', '2', '3', '4', 'o', 't', 'y', 'h', 'j', 'g'):
-        reactivated_count = sum(1 for d in drones if d.reactivate())
-        if reactivated_count > 0:
-            show_notification(f"Reactivating {reactivated_count} drones")
-
-    if key == 'm':
+        show_notification("Camera reframed on the arena")
+    elif key == 'm':
+        ops.stop()
         formation_mode = False
         if current_mode == 'A':
             current_mode = 'B'
-            mode_label.text = "MODE B — Individual Brain (Independent)"
+            mode_label.text = "MODE B - Individual Brain"
             mode_label.color = color.orange
-            show_notification("M — Switched to Individual Mode")
         else:
             current_mode = 'A'
-            mode_label.text = "MODE A — Collective Brain (Boids)"
+            mode_label.text = "MODE A - Collective Brain"
             mode_label.color = color.cyan
-            show_notification("M — Switched to Collective Mode")
         log_mission_event(f"MODE_SWITCH_{current_mode}")
-
-    if key == '1':
-        engage_formation('grid', "FORMATION — Grid (Patrolling)", "1 — Grid Formation Engaged")
-    if key == '2':
-        engage_formation('circle', "FORMATION — Circle (Patrolling)", "2 — Circle Formation Engaged")
-    if key == '3':
-        engage_formation('v', "FORMATION — V Shape (Patrolling)", "3 — V-Formation Engaged")
-    if key == '4':
-        engage_formation('expanding_square', "SEARCH — Expanding Square (Patrolling)", "4 — Expanding Square Formation Engaged")
-
-    if key == 'o':
-        obstacle_on = not obstacle_on
-        obstacle_entity.enabled = obstacle_on
-        status_label.text = f"Obstacle: {'ON' if obstacle_on else 'OFF'} | Threat: {threat_state.upper()}"
-        show_notification("O — Obstacle Avoidance " + ("Activated" if obstacle_on else "Deactivated"))
-        log_mission_event("OBSTACLE_" + ("ON" if obstacle_on else "OFF"))
-
-    if key == 't':
-        threat_state = 'off' if threat_state == 'flee' else 'flee'
-        threat_entity.enabled = (threat_state != 'off')
-        status_label.text = f"Obstacle: {'ON' if obstacle_on else 'OFF'} | Threat: {threat_state.upper()}"
-        show_notification("T — Threat FLEE Mode " + ("Activated" if threat_state == 'flee' else "Deactivated"))
-        log_mission_event(f"THREAT_{threat_state.upper()}")
-
-    if key == 'y':
-        threat_state = 'off' if threat_state == 'surround' else 'surround'
-        threat_entity.enabled = (threat_state != 'off')
-        status_label.text = f"Obstacle: {'ON' if obstacle_on else 'OFF'} | Threat: {threat_state.upper()}"
-        show_notification("Y — Threat SURROUND Mode " + ("Activated" if threat_state == 'surround' else "Deactivated"))
-        log_mission_event(f"THREAT_{threat_state.upper()}")
-
-    if key == 'k' and ops.engine is not None:
-        ops.kill_random()            # engine-aware kill (legacy path below destroyed the entity under a live engine -> crash)
-    elif key == 'k':
-        if len(drones) > 1:
-            victim = random.choice(drones)
-            victim.dag.add_event('DRONE_LOST')
-            nearest = min(
-                (d for d in drones if d.id != victim.id),
-                key=lambda d: (d.position - victim.position).length()
-            )
-            sync_dags(victim, nearest)
-            network.drop_drone(victim)      # BUGFIX: dead drone ke pending syncs purge
-            drones.remove(victim)
-            destroy(victim)
-            formation_offsets = []
-            count_label.text = f"Active Drones: {len(drones)}"
-            show_notification("K - Drone Lost: DAG Data Merged to Swarm")
-
-    if key == 'h':
+    elif key in FORMATION_CONTROLS:
+        ops.stop()
+        engage_formation(*FORMATION_CONTROLS[key])
+    elif key == 'h':
         heatmap_on = not heatmap_on
-        if not heatmap_on:
+        coverage_button.text = "Coverage: ON [H]" if heatmap_on else "Coverage: OFF [H]"
+        if heatmap_on:
+            render_heatmap(heatmap_cells, heatmap_visits, covered_cells)
+        else:
             for row in heatmap_cells:
                 for cell in row:
                     cell.color = color.rgba(0, 0, 0, 0)
-        show_notification("H — Coverage Heatmap " + ("Enabled" if heatmap_on else "Disabled"))
-
-    if key == 'l':
+    elif key == '6':
+        waypoints_on = not waypoints_on
+        waypoint_button.text = "Waypoints: ON [6]" if waypoints_on else "Waypoints: OFF [6]"
+        _render_waypoints()
+    elif key == 'l':
+        ops.cancel_takeoff_queue()
         for d in drones:
             d.start_landing()
-        show_notification("L — Landing Sequence Initiated")
+        show_notification("Landing sequence initiated")
         log_mission_event("LANDING_SEQUENCE")
-
-    if key == 'j':
-        if not spectrum.jammer_active:
-            spectrum.jammer_active = True
-            jammer_zone.enabled = True
-            flying_drones = [d for d in drones if d.state == 'flying' and not d.compromised]
-            if flying_drones:
-                victim = random.choice(flying_drones)
-                # forged event: SAHI hash, par signature nahi — baseline hash-check ise nahi pakadta,
-                # Ed25519 verification pakadta hai
-                inject_forged_event(victim)
-                show_notification(f"J — Jammer ON ({spectrum.jammer.mode}) + Forged DAG event on D{victim.id}")
-            log_mission_event("JAMMER_DETECTED")
-        else:
-            spectrum.jammer_active = False
-            jammer_zone.enabled = False
-            show_notification("J — Jammer OFF")
-
-    if key == 'u':
-        jam = spectrum.jammer
-        jam.mode = JAMMER_MODES[(JAMMER_MODES.index(jam.mode) + 1) % len(JAMMER_MODES)]
-        show_notification(f"U — Jammer type: {jam.mode.upper()}")
-
-    if key == 'e':
+    elif key == 'e':
         show_nav_ghosts = not show_nav_ghosts
-        show_notification("E — Nav-error lines " + ("ON (yellow: true -> believed)" if show_nav_ghosts else "OFF"))
-
-    if key == 'g':
-        new_gnss_state = not drones[0].gnss_denied if drones else False
-        for d in drones:
-            d.gnss_denied = new_gnss_state
-        status_label.text = (
-            f"Obstacle: {'ON' if obstacle_on else 'OFF'} | Threat: {threat_state.upper()} | "
-            f"GNSS-Denied: {'ON' if new_gnss_state else 'OFF'}"
-        )
-        show_notification("G — GNSS-Denied Navigation " + ("ACTIVATED (drones drifting)" if new_gnss_state else "Deactivated"))
-        log_mission_event("GNSS_DENIED_" + ("ON" if new_gnss_state else "OFF"))
+        show_notification(f"Navigation error lines {'ON' if show_nav_ghosts else 'OFF'}")
+    _render_scenario()
 
 
+def input(key):
+    if any(held_keys[modifier] for modifier in ('control', 'shift', 'alt')):
+        return
+    if held_keys['right mouse'] and key in ('a', 'w', 's', 'd', 'q', 'e'):
+        return
+    dispatch_control(key)
+
+
+control_color = color.rgba(0.11, 0.18, 0.25, 1)
+controls = Entity(parent=camera.ui, position=(window.aspect_ratio / 2 - 0.11, 0.33, 0))
+test_panel = Entity(parent=controls, enabled=False)
+
+
+def _button(label, key, parent, x, y):
+    return Button(parent=parent, text=label, position=(x, y, 0), scale=(0.2, 0.035),
+                  color=control_color, text_size=0.74, on_click=lambda: dispatch_control(key))
+
+
+coverage_button = _button("Coverage: ON [H]", 'h', controls, 0, 0)
+waypoint_button = _button("Waypoints: OFF [6]", '6', controls, 0, -0.042)
+panel_button = Button(parent=controls, text="Controls", position=(0, -0.084, 0), scale=(0.2, 0.035),
+                      color=control_color, text_size=0.74,
+                      on_click=lambda: setattr(test_panel, 'enabled', not test_panel.enabled))
+
+scenario_buttons = {}
+panel_labels = {
+    'f2': 'GPS + link cut', 'f3': 'Simulated contact', 'f4': 'Loss / trust test', 'f6': 'Fleet battery rotation',
+    'f7': 'Gateway mode', 'f8': 'Sector anomaly', 't': 'Threat flee', 'y': 'Threat surround',
+    'k': 'Drone failure', 'j': 'RF jammer', 'u': 'Jammer type', 'g': 'GNSS denied', 'i': 'Offline mesh',
+    'q': 'GPS dropout', 'v': 'Ground link cut', 's': 'Reserve join', 'd': 'Vehicle profile', 'b': 'Battery relay',
+    'o': 'Moving obstacle', 'f': 'GNSS spoofing', '5': 'Wind / turbulence',
+}
+for index, key in enumerate(SCENARIO_NAMES):
+    row, col = divmod(index, 2)
+    scenario_buttons[key] = _button(f"{panel_labels.get(key, SCENARIO_NAMES[key])} [{key.upper()}]", key,
+                                    test_panel, -0.207 * col, -0.132 - 0.040 * row)
+
+for index, (key, label) in enumerate((('f1', "Start mission"), ('l', "Land"), ('f5', "Return home"),
+                                      ('r', "Staggered return"), ('x', "Previous sector"), ('z', "Next sector"))):
+    row, col = divmod(index, 2)
+    _button(f"{label} [{key.upper()}]", key, test_panel, -0.207 * col, -0.632 - 0.04 * row)
+
+
+def _refresh_context_buttons():
+    spec = ops._current_spec()
+    if spec:
+        for key, name in zip(('a', 'n', 'w'), spec.extra['actions']):
+            scenario_buttons[key].text = f"{name} [{key.upper()}]"
+
+
+_refresh_context_buttons()
+_render_scenario()
 app.run()

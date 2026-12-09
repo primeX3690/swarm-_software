@@ -3,6 +3,9 @@ ursina is not installed — e.g. CI / sandbox). It implements just the surface S
 Vec3 math, Entity attributes, Text, color helpers, time.dt. It never opens a window.
 Real ursina on your PC always wins (run_all only adds this folder on ImportError)."""
 import math
+from collections import defaultdict
+
+held_keys = defaultdict(int)
 
 
 class Vec3:
@@ -118,6 +121,10 @@ class Text(Entity):
         self.text = text
 
 
+class Button(Text):
+    pass
+
+
 class Mesh:
     def __init__(self, **kw): self.__dict__.update(kw)
 
@@ -131,12 +138,14 @@ class _Cam:
     position = (0, 0, 0)
     rotation_x = 0
     fov = 60
+    ui = Entity()
 camera = _Cam()
 
 
 class _Win:
     title = ''
     color = None
+    aspect_ratio = 16 / 9
     class fps_counter:
         enabled = True
 window = _Win()
