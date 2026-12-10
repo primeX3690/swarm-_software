@@ -13,8 +13,14 @@ register(PluginSpec(
     sector=SECTOR, id='civil.agri', group='civilian', title='Precision agriculture scouting',
     summary='One-click field split: drones divide the field into strips, cover it with multispectral swath, flag stress patches.',
     mission=mission, requires=('camera_ms',), optional=('rtk', 'thermal'), frames=('small_quad', 'vtol_wing'),
-    anomaly_kinds=('pest', 'dry_patch', 'waterlogging'), max_alt_m=120.0,
+    anomaly_kinds=('pest', 'dry_patch', 'waterlogging', 'crop_disease'), max_alt_m=120.0,
     extra={
+        'perception': {
+            'pest': ('CROP_PEST', 'VISION', False),
+            'crop_disease': ('CROP_DISEASE', 'VISION', False),
+            'dry_patch': ('CROP_STRESS', 'NDVI', False),
+            'waterlogging': ('WATERLOGGING', 'NDVI', False),
+        },
         'ai_slot': 'agri_ai',
         'actions': ('Voronoi field split', 'Crop / stress scan', 'Battery relay'),
         'detection_classes': ('crop', 'pest', 'dry_patch', 'waterlogging'),

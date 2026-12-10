@@ -55,7 +55,7 @@ def run_sitl(manifest_path, gcs_url='http://127.0.0.1:8000', seconds=60, drones=
     engine, fleet = make_swarm(drones, seed=seed, profile=manifest['mode'])
     spec.configure(engine) if spec.configure else None
     mission = spec.mission(n_drones=drones)
-    if not engine.upload_mission(dict(mission)):
+    if not engine.upload_mission(dict(mission, plugin_id=spec.id)):
         raise RuntimeError(f'could not upload the SITL mission for {plugin_id}')
 
     step = 0.1

@@ -39,6 +39,7 @@ from core.ekf_fusion import EKF3
 from core.autonomy_manager import AutonomyManager
 from ops.sector_algorithms import action_labels, execute_action
 from ops.mission_lifecycle import MissionLifecycle, formations_for, mission_geometry, parallel_track_route
+from perception_plugin import SwarmMode
 
 
 class OpsOverlay:
@@ -50,6 +51,7 @@ class OpsOverlay:
         self.hud_label, self.threat_visual, self.spawn_marker, self.on_kill = hud_label, threat_visual, spawn_marker, on_kill
         self.key_legend_label = key_legend_label
         self.engine = None
+        self.swarm_mode = SwarmMode.COLLECTIVE
         self.active = False
         self.lifecycle = MissionLifecycle()
         self._formation_choices = {}
@@ -93,6 +95,7 @@ class OpsOverlay:
             cfg.swap_pct = 50.0
             self.engine = OpsEngine(self.drones, cfg=cfg, profile=self.profile,
                                     pct_per_s=lambda d: config.BATTERY_DRAIN_RATE)
+            self.engine.set_swarm_mode(self.swarm_mode)
             for drone in self.drones:
                 node_id = str(drone.id)
                 self.ekf_estimators[node_id] = EKF3((drone.position.x, drone.position.y, drone.position.z))
@@ -103,6 +106,33 @@ class OpsOverlay:
                 )
                 self._fusion_velocity[node_id] = (drone.velocity.x, drone.velocity.y, drone.velocity.z)
         return self.engine
+
+    def toggle_swarm_mode(self):
+        self.swarm_mode = SwarmMode.EDGE if self.swarm_mode == SwarmMode.COLLECTIVE else SwarmMode.COLLECTIVE
+        if self.engine is not None:
+            self.engine.set_swarm_mode(self.swarm_mode)
+        return self.swarm_mode
+
+    def drone_cognition(self, drone_id):
+        if not self.active or self.engine is None:
+            return 0, ''
+        agent = self.engine.agents.get(str(drone_id))
+        priority, status = agent.perception.status(self.engine.t) if agent else (0, '')
+        source = 'EDGE-AI' if self.swarm_mode == SwarmMode.EDGE else 'SWARM AI'
+        return priority, f'{source}: {status}' if status else ''
+
+    def cognitive_status(self):
+        events = []
+        for drone in self.drones:
+            priority, status = self.drone_cognition(drone.id)
+            if priority:
+                events.append((priority, f'D{drone.id} | {status}'))
+        if events:
+            return max(events)[1]
+        if self.active and self.lifecycle.phase == 'Autonomous Patrol':
+            source = 'EDGE-AI' if self.swarm_mode == SwarmMode.EDGE else 'SWARM AI'
+            return f'{source}: Scanning mission area'
+        return ''
 
     def current_plugin(self):
         return self.use_cases[self.uc_index % len(self.use_cases)] if self.use_cases else None
@@ -375,12 +405,14 @@ class OpsOverlay:
             spec.configure(eng)
         formation = self.selected_formation(spec)
         mission = self._sector_mission(spec, formation, len(members), eng.cfg.swath, eng.cfg.speed)
+        mission['plugin_id'] = spec.id
         if autonomous and mission['kind'] == 'formation_patrol':
             mission['members'] = [str(d.id) for d in members]
             mission['start_delay'] = 0.0
         if autonomous:
             # Old task IDs can repeat in the new mission. Keep only unrelated in-flight packets.
-            eng.mesh.q = deque(packet for packet in eng.mesh.q if packet[2]['kind'] not in ('MISSION', 'CBAA'))
+            eng.mesh.q = deque(packet for packet in eng.mesh.q
+                               if packet[2]['kind'] not in ('MISSION', 'CBAA', 'PERCEPTION_SAMPLE', 'INSPECTION'))
         ok = eng.upload_mission(mission, onboard=preload)
         if not ok:
             self.notify("F1 - Ground link cut: mission upload refused")
@@ -694,13 +726,14 @@ class OpsOverlay:
                 self._rth_slot_timer = max(0.0, self._rth_slot_timer - dt)
 
     # -- per frame ----------------------------------------------------------------
-    def pre(self, dt, *, service_queues=True):
+    def pre(self, dt, *, service_queues=True, obstacles=()):
         """Decisions + messaging. Caller then moves drones."""
         self._last_dt = max(0.0, dt)
         if service_queues:
             self.service_flight_queues(dt)
         flyers = self.lifecycle.pre(dt, self.drones, bool(self._takeoff_queue)) if self.lifecycle.staging else ()
         returning = self.lifecycle.phase in ('Auto RTL', 'Operator Return', 'Landed')
+        self.engine.obstacles = obstacles
         self.engine.step(dt, transit=self.lifecycle.staging, returning=returning)
         self._update_fusion_and_autonomy(dt)
         self._schedule_mesh_state()

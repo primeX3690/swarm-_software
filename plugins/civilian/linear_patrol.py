@@ -14,6 +14,12 @@ register(PluginSpec(
     mission=mission, requires=('camera_rgb',), optional=('thermal', 'lidar'), frames=('vtol_wing', 'medium_hex'),
     anomaly_kinds=('intruder', 'hot_spot', 'vegetation_encroachment', 'conductor_damage', 'pipeline_leak'), max_alt_m=120.0,
     extra={
+        'perception': {
+            'hot_spot': ('THERMAL_HOTSPOT', 'THERMAL', True),
+            'pipeline_leak': ('POSSIBLE_GAS_LEAK', 'THERMAL', True),
+            'vegetation_encroachment': ('VEGETATION_ENCROACHMENT', 'VISION', False),
+            'conductor_damage': ('CONDUCTOR_DAMAGE', 'VISION', True),
+        },
         'ai_slot': 'utilities_ai',
         'actions': ('Line-corridor split', 'Insulator / crack scan', 'Battery relay'),
         'detection_classes': ('insulator', 'crack', 'corrosion', 'vegetation'),

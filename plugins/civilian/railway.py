@@ -14,6 +14,13 @@ register(PluginSpec(
     mission=mission, requires=('camera_rgb', 'thermal'), optional=('lidar', 'rtk'), frames=('vtol_wing', 'medium_hex'),
     anomaly_kinds=('track_obstruction', 'trespasser', 'rail_defect', 'vegetation_encroachment', 'hot_axle', 'cabinet_open'), max_alt_m=120.0,
     extra={
+        'perception': {
+            'rail_defect': ('TRACK_CRACK', 'VISION', True),
+            'track_obstruction': ('TRACK_OBSTRUCTION', 'VISION', True),
+            'hot_axle': ('HOT_AXLE', 'THERMAL', True),
+            'vegetation_encroachment': ('VEGETATION_ENCROACHMENT', 'VISION', False),
+            'cabinet_open': ('CABINET_OPEN', 'VISION', False),
+        },
         'ai_slot': 'railway_ai',
         'actions': ('Track-zone split', 'Rail / fastener inspection', 'Battery relay'),
         'detection_classes': ('track_obstruction', 'crack', 'fastener', 'vegetation'),

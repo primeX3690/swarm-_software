@@ -14,6 +14,13 @@ register(PluginSpec(
     mission=mission, requires=('camera_rgb',), optional=('thermal', 'lidar', 'rtk'), frames=('small_quad', 'medium_hex'),
     anomaly_kinds=('crack', 'water_seepage', 'roof_damage', 'facade_spalling', 'solar_panel_fault'), max_alt_m=120.0,
     extra={
+        'perception': {
+            'crack': ('STRUCTURAL_CRACK', 'VISION', True),
+            'water_seepage': ('WATER_SEEPAGE', 'VISION', False),
+            'roof_damage': ('ROOF_DAMAGE', 'VISION', False),
+            'facade_spalling': ('FACADE_SPALLING', 'VISION', True),
+            'solar_panel_fault': ('SOLAR_PANEL_HOTSPOT', 'THERMAL', False),
+        },
         'ai_slot': 'building_inspection_ai',
         'actions': ('Facade-zone split', 'Multi-angle facade scan', 'Battery relay'),
         'detection_classes': ('crack', 'facade_damage', 'roof_damage'),

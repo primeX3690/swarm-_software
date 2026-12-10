@@ -182,6 +182,7 @@ sector_banner = Text(text="", position=(0, 0.48), origin=(0, 0.5), scale=1, colo
 test_banner = Text(text="", position=(0, 0.445), origin=(0, 0.5), scale=1.24, color=color.orange, background=True)
 mission_banner = Text(text="", position=(0, 0.404), origin=(0, 0.5), scale=0.80, color=color.cyan, background=True)
 action_banner = Text(text="", position=(0, 0.374), origin=(0, 0.5), scale=0.80, color=color.white, background=True)
+cognitive_banner = Text(text="", position=(0, 0.344), origin=(0, 0.5), scale=0.74, color=color.lime, background=True)
 scenario_leds = {}
 nav_leds = {}
 
@@ -561,6 +562,7 @@ def _render_scenario():
         else:
             action_banner.text = "Coverage tracking active"
     controls.x = window.aspect_ratio / 2 - 0.11
+    cognitive_banner.text = ops.cognitive_status()
 
 
 
@@ -642,8 +644,10 @@ def update():
 
     ops.service_flight_queues(dt)
     if ops.active:
-        transit = ops.pre(dt, service_queues=False)
+        obstacle_geometry = ((tuple(obstacle_entity.position), config.OBSTACLE_RADIUS),) if obstacle_on else ()
+        transit = ops.pre(dt, service_queues=False, obstacles=obstacle_geometry)
         for idx, d in enumerate(drones):
+            _, d.perception_status = ops.drone_cognition(d.id)
             if d.state == 'flying':
                 if d.id in transit:
                     d.velocity = transit[d.id]
@@ -653,6 +657,7 @@ def update():
             d.move(dt, wind_force)
     else:
         for idx, d in enumerate(drones):
+            d.perception_status = ''
             if d.state != 'flying':
                 d.move(dt, wind_force)
                 continue
@@ -787,6 +792,8 @@ def dispatch_control(key):
         hybrid_nav.manual_offline = not hybrid_nav.manual_offline
         hybrid_nav.refresh(drones, ops.engine, spectrum, scenarios.active_scenario)
         hybrid_button.text = "Hybrid: Offline [7]" if hybrid_nav.manual_offline else "Hybrid: Auto [7]"
+    elif key == '8':
+        swarm_mode_button.text = f"{ops.toggle_swarm_mode().value} [8]"
     elif key == 'r':
         ops.stop_for_operator_return()
         ops.request_staggered_rth()
@@ -865,6 +872,7 @@ def _button(label, key, parent, x, y, width=0.2, text_size=0.74):
 
 
 start_button = _button("Start / Upload [F1]", 'f1', controls, 0, 0.044)
+swarm_mode_button = _button(f"{ops.swarm_mode.value} [8]", '8', controls, -0.271, 0.044, width=0.315, text_size=0.65)
 coverage_button = _button("Coverage: ON [H]", 'h', controls, 0, 0)
 waypoint_button = _button("Waypoints: OFF [6]", '6', controls, 0, -0.042)
 hybrid_button = _button("Hybrid: Auto [7]", '7', controls, 0, -0.084)

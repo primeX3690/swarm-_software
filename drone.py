@@ -287,4 +287,6 @@ class Drone(Entity):
         # (pehle main.py ka 'COMPROMISED' label agle hi frame overwrite ho jaata tha).
         tag = " | COMPROMISED" if self.compromised else ""
         nav_tag = "" if self.nav.mode == 'GNSS' else f" | DR±{self.nav_error:.1f}m"
-        self.label.text = f"D{self.id} | {self.dag.size()}n | Bat:{int(self.battery)}%{nav_tag}{tag}"
+        status = getattr(self, 'perception_status', '')
+        perception_tag = f"\n{status}" if status else ""
+        self.label.text = f"D{self.id} | {self.dag.size()}n | Bat:{int(self.battery)}%{nav_tag}{tag}{perception_tag}"

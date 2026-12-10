@@ -14,6 +14,9 @@ register(PluginSpec(
     mission=mission, requires=('camera_rgb', 'payload_bay'), optional=('rtk', 'parachute'), frames=('medium_hex', 'vtol_wing'),
     anomaly_kinds=('drop_zone_blocked', 'person_in_zone', 'weather_abort'), max_alt_m=120.0,
     extra={
+        'perception': {
+            'drop_zone_blocked': ('DROP_ZONE_BLOCKED', 'DEPTH', True),
+        },
         'ai_slot': 'delivery_ai',
         'actions': ('Route-zone split', 'Route / landing scan', 'Battery relay'),
         'detection_classes': ('landing_pad', 'obstruction', 'person', 'vehicle'),

@@ -20,6 +20,10 @@ register(PluginSpec(
     mission=mission, configure=configure, requires=('camera_rgb', 'thermal'), optional=('rtk',), frames=('small_quad', 'medium_hex'),
     anomaly_kinds=('intruder', 'gate_open', 'fire'), max_alt_m=120.0,
     extra={
+        'perception': {
+            'gate_open': ('PERIMETER_GATE_OPEN', 'VISION', True),
+            'fire': ('THERMAL_FIRE_HOTSPOT', 'THERMAL', True),
+        },
         'ai_slot': 'security_ai',
         'actions': ('Perimeter split', 'Cooperative perimeter scan', 'Battery relay'),
         'detection_classes': ('person', 'vehicle', 'perimeter_intrusion'),

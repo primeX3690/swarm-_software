@@ -14,6 +14,11 @@ register(PluginSpec(
     mission=mission, requires=('camera_rgb',), optional=('thermal', 'rfid_reader'), frames=('small_quad',),
     anomaly_kinds=('asset_missing', 'safety_violation', 'solar_panel_fault', 'blocked_exit'), max_alt_m=60.0,
     extra={
+        'perception': {
+            'asset_missing': ('ASSET_MISSING', 'VISION', False),
+            'solar_panel_fault': ('SOLAR_PANEL_HOTSPOT', 'THERMAL', False),
+            'blocked_exit': ('BLOCKED_EXIT', 'VISION', True),
+        },
         'ai_slot': 'corporate_ai',
         'actions': ('Campus-zone split', 'Asset / rooftop scan', 'Battery relay'),
         'detection_classes': ('asset', 'person', 'roof_damage', 'vehicle'),

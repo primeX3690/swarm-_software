@@ -220,7 +220,7 @@ def _demo(seed, profile, sector, plugin, seconds):
     if spec is not None:
         if spec.configure:
             spec.configure(eng)
-        launch = lambda e: e.upload_mission(dict(mission))
+        launch = lambda e: e.upload_mission(dict(mission, plugin_id=spec.id))
         threat_at = sector_demo.anomaly_spot(mission, rng=random.Random(seed + 99))
         kinds = tuple(spec.anomaly_kinds) or ('intruder',)
         planted = []

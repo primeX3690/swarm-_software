@@ -14,6 +14,11 @@ register(PluginSpec(
     mission=mission, requires=('camera_rgb',), optional=('thermal', 'rtk', 'lidar'), frames=('small_quad', 'vtol_wing'),
     anomaly_kinds=('encroachment', 'illegal_construction', 'road_damage', 'blocked_drain', 'waterlogging'), max_alt_m=120.0,
     extra={
+        'perception': {
+            'road_damage': ('ROAD_DAMAGE', 'VISION', False),
+            'blocked_drain': ('BLOCKED_DRAIN', 'VISION', False),
+            'waterlogging': ('WATERLOGGING', 'VISION', False),
+        },
         'ai_slot': 'government_ai',
         'actions': ('Municipal-zone split', 'Road / flood scan', 'Battery relay'),
         'detection_classes': ('flood', 'road_damage', 'encroachment', 'obstruction'),

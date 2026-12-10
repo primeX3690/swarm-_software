@@ -14,7 +14,7 @@ from collections import deque
 from config import HOP_KEY
 from crypto_identity import get_default_authority, verify_signature
 
-SIGNED_KINDS = {'CBAA', 'THREAT', 'MISSION', 'REVOKE', 'REPORT'}
+SIGNED_KINDS = {'CBAA', 'THREAT', 'MISSION', 'REVOKE', 'REPORT', 'PERCEPTION_SAMPLE', 'INSPECTION'}
 
 
 def _canon(kind, src, body):

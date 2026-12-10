@@ -55,6 +55,7 @@ SIMULATION_BINDINGS = (
     ('5', 'Wind and turbulence test'),
     ('6', 'Waypoint overlay'),
     ('7', 'Hybrid navigation preference'),
+    ('8', 'Decentralized swarm AI mode'),
 )
 
 SCENARIO_NAMES = {
@@ -90,5 +91,5 @@ def legend_lines():
         'M Mode  1-3 Sector formations  O Obstacle  T/Y Threat  K Loss  H Heatmap  L Land  J/U Jammer  E Nav  G GNSS  C Camera  P Proof',
         'I Mesh  Q GPS/VIO  V Link-cut  S Join  R Staggered RTH  D Vehicle profile  B Battery/relay',
         'X/Z Previous/Next sector  A/N/W Context actions 1/2/3',
-        'F Spoof  5 Wind/Turbulence  6 Waypoints  7 Hybrid navigation',
+        'F Spoof  5 Wind/Turbulence  6 Waypoints  7 Hybrid navigation  8 Swarm AI mode',
     )

@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import random
+from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -33,7 +34,9 @@ from navigation import nav_pos, nav_target
 from nav_modes import NavModeSupervisor
 from trust import TrustManager, Corroboration, gossip, bft_params
 from ops.mesh import Mesh, make_msg, verify_msg
+from ops.agent_perception import AgentPerception, CONFIRM_CONFIDENCE
 from ops import tasks as T
+from perception_plugin import SwarmMode
 
 NEG = -1e9
 
@@ -111,6 +114,7 @@ class Agent:
         self.captured = None
         self.wp_dwell = 0.0
         self._iso_t0 = 0.0
+        self.perception = AgentPerception(self)
 
     # ------------------------------------------------------------------ messaging
     def send(self, kind, body, ttl=0, msg_id=None):
@@ -133,6 +137,9 @@ class Agent:
         kind, b = m['kind'], m['body']
         if kind == 'HB':
             self._on_hb(src, b)
+            return
+        if kind in ('PERCEPTION_SAMPLE', 'INSPECTION'):
+            self.perception.receive(kind, src, b, self.e.t)
             return
         if kind in ('VIO', 'BATTERY', 'DAG'):
             self.mesh_state.setdefault(src, {})[kind] = b
@@ -216,6 +223,7 @@ class Agent:
         if self.mission and self.mission['id'] == spec['id']:
             return
         self.mission = spec
+        self.perception = AgentPerception(self, spec.get('plugin_id'))
         self.tasks, self.ts, self.my = {}, {}, []
         kind = spec['kind']
         if kind == 'area_coverage':
@@ -295,7 +303,7 @@ class Agent:
 
     def _auction(self, t):
         cfg = self.e.cfg
-        if not self._can_fly() or not self.tasks:
+        if not self._can_fly() or not self.tasks or self.perception.active(t):
             return
         for _ in range(cfg.max_bundle):
             best, best_s = None, NEG
@@ -438,30 +446,75 @@ class Agent:
             return max(self.e.cfg.detect_range, 0.5 * float(m.get('swath', self.e.cfg.swath)))
         return self.e.cfg.detect_range
 
-    def _scan_anomalies(self, t):
+    def _scan_anomalies(self, t, *, transit=False):
         d = self.d
-        for an in self.e.world_anomalies:
-            if an['id'] in self.anom_seen:
+        perception = self.perception
+        reach = self._detect_radius()
+        inspection = perception.inspection
+        finishing = inspection is not None and not perception.active(t)
+        for anomaly in self.e.world_anomalies:
+            aid, kind = anomaly['id'], anomaly['kind']
+            if aid in self.anom_seen or aid in perception.confirmed:
                 continue
-            dist = math.hypot(an['pos'][0] - d.position.x, an['pos'][1] - d.position.z)
-            if dist <= self._detect_radius() and self.e.detector(self, an):
-                self.anom_seen.add(an['id'])
-                me = nav_pos(d)
-                loc = (round(me.x + (an['pos'][0] - d.position.x) + random.gauss(0, 0.3), 1),
-                       round(me.z + (an['pos'][1] - d.position.z) + random.gauss(0, 0.3), 1))
-                photo = hashlib.sha256(f"frame:{an['id']}:{t:.2f}:{self.id}".encode()).hexdigest()[:10]
-                gps = self.e.to_latlon(loc)
-                text = f"ANOMALY DETECTED ({an['kind']}) | Photo Captured [{photo}] | Location: {loc}" + (f" GPS: {gps[0]:.6f},{gps[1]:.6f}" if gps else "") + " Sent"
-                self.e.alerts.append((t, text, self.id))
-                body = {'aid': an['id'], 'kind': an['kind'], 'loc': list(loc), 'photo': photo, 'by': self.id}
-                if gps:
-                    body['gps'] = [round(gps[0], 7), round(gps[1], 7)]
-                d.mission_data.setdefault('reports', []).append(body)
-                self.e.log_event(d, f"ANOMALY|{an['id']}|{an['kind']}|{loc}|photo={photo}")
-                self.send('REPORT', body, ttl=6, msg_id=f"REP:{an['id']}")
-                self.capture_evidence('photo', f"ANOMALY:{an['kind']}", critical=an['kind'] in self._critical_kinds(), loc=loc)
-                if an['kind'] in self._critical_kinds():
-                    self.capture_evidence('video', f"ANOMALY:{an['kind']}", critical=True, loc=loc)
+            offset = (anomaly['pos'][0] - d.position.x, anomaly['pos'][1] - d.position.z)
+            if math.hypot(*offset) > reach or not self.e.detector(self, anomaly):
+                continue
+            observation = None
+            if kind in perception.sensor.rules:
+                if transit or perception.being_inspected(aid, t):
+                    continue
+                observation = perception.sensor.observe(kind, offset, reach, anomaly.get('sensor_readings'))
+                if observation is None:
+                    continue
+                if inspection is not None and aid == inspection.aid:
+                    if finishing and observation.confidence >= CONFIRM_CONFIDENCE:
+                        perception.finish(t, observation)
+                    else:
+                        continue
+                elif observation.priority and observation.confidence >= CONFIRM_CONFIDENCE:
+                    if inspection is not None:
+                        continue
+                    if perception.can_inspect(t):
+                        perception.start(aid, observation, t)
+                        break
+            self._report_anomaly(t, aid, kind, offset, observation)
+        if finishing and perception.inspection is inspection:
+            perception.finish(t)
+
+    def _report_anomaly(self, t, aid, kind, offset, observation):
+        d = self.d
+        self.anom_seen.add(aid)
+        me = nav_pos(d)
+        noise = 0.08 if observation else 0.3
+        loc = (round(me.x + offset[0] + random.gauss(0, noise), 1),
+               round(me.z + offset[1] + random.gauss(0, noise), 1))
+        photo = hashlib.sha256(f"frame:{aid}:{t:.2f}:{self.id}".encode()).hexdigest()[:10]
+        gps = self.e.to_latlon(loc)
+        label = observation.label if observation else kind
+        text = f"ANOMALY DETECTED ({kind}) | Photo Captured [{photo}] | Location: {loc}"
+        if gps:
+            text += f" GPS: {gps[0]:.6f},{gps[1]:.6f}"
+        if observation:
+            text += f" | {label} ({observation.confidence:.0%})"
+        self.e.alerts.append((t, text + " Sent", self.id))
+        body = {'aid': aid, 'kind': kind, 'loc': list(loc), 'photo': photo, 'by': self.id}
+        if gps:
+            body['gps'] = [round(gps[0], 7), round(gps[1], 7)]
+        event = f"ANOMALY|{aid}|{kind}|{loc}|photo={photo}"
+        if observation:
+            body.update(mission=self.perception.mission_id, label=label, sensor=observation.sensor,
+                        confidence=round(observation.confidence, 2))
+            if observation.sensor in ('NDVI', 'THERMAL'):
+                body['reading'] = round(observation.reading, 2)
+            self.perception.note_detection(label, loc, t)
+            event += f"|{label}|confidence={body['confidence']:.2f}"
+        d.mission_data.setdefault('reports', []).append(body)
+        self.e.log_event(d, event)
+        self.send('REPORT', body, ttl=6, msg_id=f"REP:{aid}")
+        critical = kind in self._critical_kinds()
+        self.capture_evidence('photo', f"ANOMALY:{kind}", critical=critical or bool(observation and observation.priority), loc=loc)
+        if critical:
+            self.capture_evidence('video', f"ANOMALY:{kind}", critical=True, loc=loc)
 
     # ------------------------------------------------------------------ evidence (photo/video) store-and-forward
     @staticmethod
@@ -497,6 +550,8 @@ class Agent:
             self.e.events.append((round(self.e.t, 2), 'EVIDENCE', f"{eid} delivered to command center (sha256 verified)"))
 
     def _on_report(self, b):
+        if b.get('label') and b.get('mission') == self.perception.mission_id:
+            self.perception.confirmed.add(b['aid'])
         self.d.mission_data.setdefault('reports', [])
         if not any(r['aid'] == b['aid'] for r in self.d.mission_data['reports']):
             self.d.mission_data['reports'].append(b)
@@ -538,10 +593,15 @@ class Agent:
                 self.send('CBAA', self._cbaa_msg())
                 self.cb_force = False
         self._refill_tick(dt)
+        if d.state in ('takeoff', 'flying', 'rth', 'landing'):
+            self.perception.sample(t, share=d.state == 'flying' and not returning)
         if d.state != 'flying' or returning:
+            self.perception.finish(t)
             return
         self._sense_threats(t)
-        self._scan_anomalies(t)
+        if self.threat_active() or d.battery <= cfg.swap_pct:
+            self.perception.finish(t)
+        self._scan_anomalies(t, transit=transit)
         # battery rotation: low battery -> release tasks (relief claims them), go home
         if not transit:
             self._spray_tick(dt)
@@ -561,7 +621,13 @@ class Agent:
             d.start_rth()
             return
         if not transit or self.threat_active():
-            self._steer(dt, t)
+            if self.perception.active(t):
+                sep = self._separation()
+                damping = math.exp(-5.0 * dt)
+                d.velocity = Vec3(d.velocity.x * damping + sep.x * 0.6, d.velocity.y,
+                                  d.velocity.z * damping + sep.z * 0.6)
+            else:
+                self._steer(dt, t)
 
     def _steer(self, dt, t):
         d, cfg = self.d, self.e.cfg
@@ -741,6 +807,8 @@ class OpsEngine:
         self.cloud = []
         self.threats = {}
         self.world_anomalies = []
+        self.obstacles = ()
+        self.swarm_mode = SwarmMode.COLLECTIVE
         self._anomaly_number = 0
         self.responder_slots = responder_slots
         self.ground_link_up = True
@@ -772,6 +840,12 @@ class OpsEngine:
     def add_drone(self, d):
         self.by_id[str(d.id)] = d
         self.agents[str(d.id)] = Agent(self, d)
+
+    def set_swarm_mode(self, mode):
+        self.swarm_mode = SwarmMode(mode)
+        for agent in self.agents.values():
+            agent.perception.peer_samples.clear()
+        self.mesh.q = deque(packet for packet in self.mesh.q if packet[2]['kind'] != 'PERCEPTION_SAMPLE')
 
     def pct_per_s(self, d):
         return self._pct(d) if self._pct else config.BATTERY_DRAIN_RATE
@@ -873,10 +947,13 @@ class OpsEngine:
         """World threat gone. Agents notice by report timeout (5 s) and release roles themselves."""
         self.threats.pop(tid, None)
 
-    def spawn_anomaly(self, pos, kind='intruder'):
+    def spawn_anomaly(self, pos, kind='intruder', *, sensor_readings=None):
         self._anomaly_number += 1
         aid = f"A{self._anomaly_number}"
-        self.world_anomalies.append({'id': aid, 'pos': list(pos), 'kind': kind})
+        anomaly = {'id': aid, 'pos': list(pos), 'kind': kind}
+        if sensor_readings is not None:
+            anomaly['sensor_readings'] = dict(sensor_readings)
+        self.world_anomalies.append(anomaly)
         return aid
 
     def remove_anomaly(self, aid):

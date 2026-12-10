@@ -83,5 +83,5 @@ def launch(engine, plugin_id, profile=None, **params):
     if spec.configure:
         spec.configure(engine)
     mission = spec.mission(**params)
-    engine.upload_mission(dict(mission))
+    engine.upload_mission(dict(mission, plugin_id=spec.id))
     return mission
