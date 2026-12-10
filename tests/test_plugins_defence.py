@@ -1,5 +1,7 @@
 """Defence plugins (Mode A): recon, overwatch formation, non-kinetic track & contain."""
 import math, os, sys
+import subprocess
+from textwrap import dedent
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -53,3 +55,55 @@ def test_high_risk_scout_accepts_string_drone_ids():
         SimpleNamespace(id='D2', position=(2, 0, 0), battery=70.0),
     ]
     assert PerimeterCoordinator.lead_scout(nodes).id == 'D2'
+
+
+def test_containment_replay_is_scoped_to_defence_and_clears_on_sector_change():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, SWARMOS_BUILD_MODE='FULL',
+               PYTHONPATH=os.pathsep.join((os.path.join(root, 'tests', 'ursina_stub'), root)))
+    env.pop('SWARMOS_SECTORS', None)
+    script = dedent('''
+        import runpy
+
+        main = runpy.run_path('main.py')
+        run = main['dispatch_control']
+        render = main['_render_scenario']
+        scenarios = main['scenarios']
+        banner = main['test_banner']
+        button = main['scenario_buttons']['f10']
+
+        if main['ops'].can_switch_profile:
+            assert not button.enabled
+            run('f10')
+            assert scenarios.active_scenario is None
+            run('9')
+
+        assert button.enabled
+        run('f10')
+        replay = scenarios.active_scenario
+        assert replay is not None
+        assert list(replay.targets()) == []
+        assert banner.text.endswith('Blocking 0 Intruders')
+        for dt, count in ((3, 1), (2.5, 2), (1.5, 1), (2.5, 0), (4.5, 0)):
+            for update_visual in replay.update_visuals:
+                update_visual(dt)
+            render()
+            assert banner.text == (
+                f'SECTOR: Defense | ACTIVE TEST: C-UAS Containment Wall | Blocking {count} Intruders'
+            )
+
+        run('f10')
+        assert scenarios.active_scenario is None
+        assert banner.text == 'NORMAL AUTONOMOUS SCAN'
+        run('f10')
+        assert scenarios.active_scenario is not None
+        run('z')
+        assert scenarios.active_scenario is None
+        assert not button.enabled
+        assert banner.text == 'NORMAL AUTONOMOUS SCAN'
+        run('f10')
+        assert scenarios.active_scenario is None
+    ''')
+    result = subprocess.run([sys.executable, '-c', script], cwd=root, env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr

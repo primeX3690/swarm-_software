@@ -57,6 +57,7 @@ SIMULATION_BINDINGS = (
     ('7', 'Hybrid navigation preference'),
     ('8', 'Decentralized swarm AI mode'),
     ('9', 'Civilian or Defense profile'),
+    ('f10', 'Sector simulation test'),
 )
 
 SCENARIO_NAMES = {

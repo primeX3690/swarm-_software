@@ -551,10 +551,16 @@ def _render_scenario():
         phase += f" ({life.progress:.0%})"
     name = formation.name if formation else "Free flight"
     mission_banner.text = f"FORMATION: {name} | PHASE: {phase} | NAV: {hybrid_nav.label(ops.engine)}"
-    test_banner.text = f"ACTIVE TEST: {scenario.name.upper()}" if scenario else "NORMAL AUTONOMOUS SCAN"
     if scenario:
-        action_banner.text = scenario.live_action() if scenario.live_action else scenario.action
+        status = scenario.live_action() if scenario.live_action else scenario.action
+        if scenario.key == 'f10':
+            test_banner.text = status
+            action_banner.text = scenario.action
+        else:
+            test_banner.text = f"ACTIVE TEST: {scenario.name.upper()}"
+            action_banner.text = status
     else:
+        test_banner.text = "NORMAL AUTONOMOUS SCAN"
         returning = sum(d.state in ('rth', 'landing') for d in drones)
         if phase == 'Ready' and not ops.active:
             action_banner.text = "Select a formation and start the mission"
@@ -770,10 +776,19 @@ def update():
 FORMATION_KEYS = ('1', '2', '3', '4')
 
 
+def _sector_simulation_test():
+    spec = ops._current_spec()
+    if spec and spec.group.upper() == ops.profile:
+        return spec.extra.get('simulation_test')
+    return None
+
+
 def dispatch_control(key):
     global current_mode, heatmap_on, waypoints_on, show_nav_ghosts
-    if key in SCENARIO_NAMES:
-        scenarios.toggle(key, SCENARIO_NAMES[key], _activate_scenario)
+    simulation_test = _sector_simulation_test() if key == 'f10' else None
+    if simulation_test or key in SCENARIO_NAMES:
+        name, activate = simulation_test or (SCENARIO_NAMES[key], _activate_scenario)
+        scenarios.toggle(key, name, activate)
         scenario = scenarios.active_scenario
         if scenario:
             for update_visual in scenario.update_visuals:
@@ -912,6 +927,7 @@ for index, (key, label) in enumerate((('l', "Land"), ('f5', "Return home"), ('r'
                                       ('x', "Previous sector"), ('z', "Next sector"))):
     row, col = divmod(index, 2)
     _button(f"{label} [{key.upper()}]", key, test_panel, -0.207 * col, -0.674 - 0.04 * row)
+scenario_buttons['f10'] = _button("", 'f10', test_panel, -0.207, -0.754)
 
 
 def _refresh_context_buttons():
@@ -924,6 +940,10 @@ def _refresh_context_buttons():
         button.enabled = i < len(actions)
         if button.enabled:
             button.text = f"{actions[i]} [{key.upper()}]"
+    simulation_test = _sector_simulation_test()
+    simulation_button = scenario_buttons['f10']
+    simulation_button.enabled = bool(simulation_test)
+    simulation_button.text = f"{simulation_test[0]} [F10]" if simulation_test else ""
     options = ops.formation_options()
     selected = ops.selected_formation()
     for i, button in enumerate(formation_buttons):
