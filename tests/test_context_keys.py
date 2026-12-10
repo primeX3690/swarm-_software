@@ -97,3 +97,69 @@ def test_hybrid_preference_coexists_with_jammer_fallback():
     assert hybrid.offline
     hybrid.refresh(drones, engine, spectrum, None)
     assert hybrid.label(engine) == 'GPS + Cloud' and engine.ground_link_available
+
+
+def test_profile_switch_preserves_flight_and_cleans_up_a_completed_sortie():
+    from ops.scenario_controller import ScenarioController
+    from ops.ursina_bridge import OpsOverlay
+
+    _, drones = make_swarm(2, seed=19)
+    overlay = OpsOverlay(drones, lambda _message: None, lambda _event: None,
+                         preferred_profile='CIVILIAN')
+    if not overlay.can_switch_profile:
+        return
+
+    scenarios = ScenarioController()
+    cleanup = []
+
+    def activate(scenario):
+        scenario.cleanup.callback(cleanup.append, overlay.profile_name)
+        return True
+
+    assert overlay.select_formation(1)
+    original_sector = overlay.current_plugin()
+    assert overlay.start_autonomous(offline=False)
+    engine = overlay.engine
+    ids = {d.id: (d.dag, d.target_flight_height) for d in drones}
+    drones[0].state = 'flying'
+    scenarios.toggle('o', 'Moving Obstacle', activate)
+    assert not overlay.switch_profile(scenarios.clear)
+    assert not cleanup and drones[0].state == 'flying'
+
+    for d in drones:
+        d.state = 'landed'
+    assert overlay.switch_profile(scenarios.clear)
+    assert overlay.profile_name == 'Defense' and cleanup == ['Civilian']
+    assert overlay.lifecycle.phase == 'Ready' and engine.mission_id is None
+    assert overlay.engine is engine and all(a.mission is None for a in engine.agents.values())
+    assert {d.id: (d.dag, d.target_flight_height) for d in drones} == ids
+    assert all(overlay._plugin_specs[pid].group == 'defence' for pid in overlay.use_cases)
+
+    assert overlay.switch_profile(scenarios.clear)
+    assert overlay.profile_name == 'Civilian'
+    assert overlay.current_plugin() == original_sector
+    assert overlay.selected_formation() == overlay.formation_options()[1]
+
+
+def test_start_during_operator_return_keeps_the_existing_mission():
+    _, drones = make_swarm(2, seed=19)
+    overlay = OpsOverlay(drones, lambda _message: None, lambda _event: None)
+    assert overlay.start_autonomous(offline=False)
+    mission_id = overlay.engine.mission_id
+    drones[0].state = 'landing'
+    drones[1].state = 'landed'
+    overlay.stop_for_operator_return()
+    assert not overlay.start_autonomous(offline=False)
+    assert overlay.engine.mission_id == mission_id
+    assert drones[0].state == 'landing'
+
+
+def test_takeoff_does_not_snap_down_when_starting_above_target():
+    from drone import Drone
+    from ursina import Vec3
+
+    drone = SimpleNamespace(id=1, y=4.0, target_flight_height=3.0,
+                            state='takeoff', velocity=Vec3(0, 0, 0), label=SimpleNamespace(text=''))
+    Drone.move(drone, 0.05)
+    assert drone.state == 'flying'
+    assert drone.y == 4.0

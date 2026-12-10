@@ -349,7 +349,7 @@ def _ops_on_kill(victim, scenario=None):
 
 ops = OpsOverlay(drones, show_notification, log_mission_event, hud_label=ops_label,
                  threat_visual=_ops_threat_visual, spawn_marker=_ops_marker, on_kill=_ops_on_kill,
-                 key_legend_label=fkeys_label)
+                 key_legend_label=fkeys_label, preferred_profile='CIVILIAN')
 
 def _own_entity(scenario, **kwargs):
     entity = Entity(**kwargs)
@@ -543,6 +543,7 @@ def _render_scenario():
         launched = ops._plugin_specs.get(ops.launched_plugin)
         if launched:
             sector_banner.text = f"SECTOR: {launched.title} | Preview: {selected.title}"
+    sector_banner.text = f"PROFILE: {ops.profile_name.upper()} | {sector_banner.text}"
     life = ops.lifecycle
     formation = life.formation if life.mission is not None and life.phase != 'Manual Flight' else ops.selected_formation()
     phase = life.phase
@@ -794,6 +795,15 @@ def dispatch_control(key):
         hybrid_button.text = "Hybrid: Offline [7]" if hybrid_nav.manual_offline else "Hybrid: Auto [7]"
     elif key == '8':
         swarm_mode_button.text = f"{ops.toggle_swarm_mode().value} [8]"
+    elif key == '9':
+        if ops.switch_profile(scenarios.clear):
+            hybrid_nav.reset_outages()
+            hybrid_nav.refresh(drones, ops.engine, spectrum, None)
+            _highlight_controls()
+            _refresh_context_buttons()
+            _render_waypoints()
+            if proof_label.enabled:
+                proof_label.text = "\n".join(ops.proof_lines())
     elif key == 'r':
         ops.stop_for_operator_return()
         ops.request_staggered_rth()
@@ -872,6 +882,7 @@ def _button(label, key, parent, x, y, width=0.2, text_size=0.74):
 
 
 start_button = _button("Start / Upload [F1]", 'f1', controls, 0, 0.044)
+profile_button = _button("", '9', controls, 0, 0.086)
 swarm_mode_button = _button(f"{ops.swarm_mode.value} [8]", '8', controls, -0.271, 0.044, width=0.315, text_size=0.65)
 coverage_button = _button("Coverage: ON [H]", 'h', controls, 0, 0)
 waypoint_button = _button("Waypoints: OFF [6]", '6', controls, 0, -0.042)
@@ -904,6 +915,8 @@ for index, (key, label) in enumerate((('l', "Land"), ('f5', "Return home"), ('r'
 
 
 def _refresh_context_buttons():
+    profile_button.text = f"Profile: {ops.profile_name} [9]" if ops.can_switch_profile else f"Profile: {ops.profile_name}"
+    profile_button.ignore = not ops.can_switch_profile
     spec = ops._current_spec()
     actions = spec.extra['actions'] if spec else ()
     for i, key in enumerate(('a', 'n', 'w')):

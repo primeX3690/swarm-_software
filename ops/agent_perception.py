@@ -124,6 +124,9 @@ class AgentPerception:
         if not self.active(t) and (not self.result or self.result[0] <= t):
             self.result = (t + STATUS_SECONDS, f'Detected {label} at {loc}', ())
 
+    def note_diagnostic(self, observation, t):
+        self.result = (t + STATUS_SECONDS, f'{observation.sensor}: {observation.label}', ())
+
     def status(self, t):
         a = self.agent
         if a.d.state != 'flying':

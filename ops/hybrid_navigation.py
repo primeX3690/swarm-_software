@@ -44,6 +44,9 @@ class HybridNavigation:
         self._signal_outages = {}
         self._terrain = TerrainMap(seed=7, amp=3.4, wavelength=15.0)
 
+    def reset_outages(self):
+        self._signal_outages.clear()
+
     def refresh(self, drones, engine, spectrum, scenario, dt=0.0):
         outage = False
         live_ids = {drone.id for drone in drones}

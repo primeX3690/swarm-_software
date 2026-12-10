@@ -213,10 +213,11 @@ class Drone(Entity):
 
         # --- Takeoff: rise smoothly to flight height ---
         if self.state == 'takeoff':
-            self.y += TAKEOFF_SPEED * dt
+            climb = max(0.0, self.target_flight_height - self.y)
+            step = TAKEOFF_SPEED * dt
+            self.y += min(climb, step)
             self.label.text = f"D{self.id} | TAKEOFF"
-            if self.y >= self.target_flight_height:
-                self.y = self.target_flight_height
+            if climb <= step:
                 self.velocity.y = 0.0
                 self.alt_integral = 0.0
                 self.state = 'flying'

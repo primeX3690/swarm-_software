@@ -459,6 +459,10 @@ class Agent:
             offset = (anomaly['pos'][0] - d.position.x, anomaly['pos'][1] - d.position.z)
             if math.hypot(*offset) > reach or not self.e.detector(self, anomaly):
                 continue
+            if kind in perception.sensor.diagnostics:
+                diagnostic = perception.sensor.observe_diagnostic(kind, offset, reach, anomaly.get('sensor_readings'))
+                if diagnostic is not None:
+                    perception.note_diagnostic(diagnostic, t)
             observation = None
             if kind in perception.sensor.rules:
                 if transit or perception.being_inspected(aid, t):
@@ -802,6 +806,7 @@ class OpsEngine:
         self.rejects = {}
         self.events = []
         self.alerts = []
+        self._mission_alert_start = 0
         from evidence import OperatorInbox
         self.operator_inbox = OperatorInbox()
         self.cloud = []
@@ -846,6 +851,26 @@ class OpsEngine:
         for agent in self.agents.values():
             agent.perception.peer_samples.clear()
         self.mesh.q = deque(packet for packet in self.mesh.q if packet[2]['kind'] != 'PERCEPTION_SAMPLE')
+
+    def clear_mission(self):
+        """End the simulation sortie while retaining aircraft, ledgers, and evidence."""
+        self.mission_id = None
+        self._mission_alert_start = len(self.alerts)
+        self.world_anomalies.clear()
+        self.threats.clear()
+        self.obstacles = ()
+        self.spray_cov = None
+        self.diag = 0.0
+        stale = {'MISSION', 'CBAA', 'HB', 'THREAT', 'PERCEPTION_SAMPLE', 'INSPECTION'}
+        self.mesh.q = deque(packet for packet in self.mesh.q if packet[2]['kind'] not in stale)
+        for agent in self.agents.values():
+            agent.mission = agent.sprayer = None
+            agent.tasks.clear()
+            agent.ts.clear()
+            agent.my.clear()
+            agent.threat_est.clear()
+            agent.threat_roles.clear()
+            agent.perception = AgentPerception(agent)
 
     def pct_per_s(self, d):
         return self._pct(d) if self._pct else config.BATTERY_DRAIN_RATE
@@ -1130,7 +1155,7 @@ class OpsEngine:
             ts = ', '.join(sorted(self.threats))
             roles = sorted({k for a in self.agents.values() for k in a.my if k.startswith('shadow')})
             lines.append(f"THREAT {ts} | roles: {len(roles)} tracking")
-        if self.alerts:
+        if len(self.alerts) > self._mission_alert_start:
             t, txt, by = self.alerts[-1]
             if self.t - t < 6:
                 lines.append(f"!! {txt}")

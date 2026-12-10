@@ -37,8 +37,9 @@ class Observation:
 class SectorPerceptionEngine:
     """One instance per drone. Model inference is an explicit frame-based API."""
 
-    def __init__(self, rules=(), model=None):
+    def __init__(self, rules=(), model=None, *, diagnostics=()):
         self.rules = dict(rules)
+        self.diagnostics = dict(diagnostics)
         self.model = model
         self._previous = None
 
@@ -66,7 +67,14 @@ class SectorPerceptionEngine:
 
     def observe(self, kind, offset, reach, readings=None):
         """Classify a synthetic scene feature inside the drone's sensor footprint."""
-        rule = self.rules.get(kind)
+        return self._observe(self.rules.get(kind), offset, reach, readings)
+
+    def observe_diagnostic(self, kind, offset, reach, readings=None):
+        """Classify a synthetic feature for the simulation display."""
+        return self._observe(self.diagnostics.get(kind), offset, reach, readings)
+
+    @staticmethod
+    def _observe(rule, offset, reach, readings):
         distance = math.hypot(*offset)
         if rule is None or reach <= 0.0 or distance > reach:
             return None
@@ -129,9 +137,10 @@ def load_sector_model(sector_name, model_path=None, *, model_loader=None, profil
         raise ValueError(f'Unknown sector {sector_name!r}')
     if len(matches) > 1:
         raise ValueError(f'Ambiguous sector {sector_name!r}. Use a plugin ID.')
-    rules = matches[0].extra.get('perception', {})
+    extra = matches[0].extra
+    rules = extra.get('perception', {})
     if model_path is None:
-        return SectorPerceptionEngine(rules)
+        return SectorPerceptionEngine(rules, diagnostics=extra.get('simulation_diagnostics', {}))
     if not rules:
         raise ValueError(f'Camera models are unavailable for {sector_name!r}')
     path = Path(model_path)

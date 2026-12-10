@@ -42,7 +42,7 @@ VENDOR_ONLY = [
     'docs/TARGET_APPLICATIONS.md', 'docs/REQUIREMENTS_TRACE.md', 'reports/REQUIREMENTS_STATUS.md',
     'tools/verify_requirements.py', 'build_packager.py',
     'tests/test_build_packager.py', 'tests/test_gcs_dashboard.py', 'tests/run_sitl_validation.py',
-    'SITL_VALIDATION_GUIDE.md',
+    'SITL_VALIDATION_GUIDE.md', 'DEMO_WALKTHROUGH.md',
 ]
 for _g in ('civilian', 'defence'):
     GROUP_EXCLUDE[_g]['files'] += VENDOR_ONLY

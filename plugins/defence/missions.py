@@ -8,7 +8,6 @@ from collections import deque
 
 from config import HOP_KEY
 from plugins import PluginSpec, register
-from plugins import PluginSpec, register
 
 
 SECTOR = 'high_risk_perimeter'
@@ -223,6 +222,10 @@ register(PluginSpec(
     mission=mission, requires=('camera', 'radio'), optional=('lidar', 'thermal'),
     frames=('small_quad', 'medium_hex'), anomaly_kinds=('hazard', 'signal_degradation', 'inspection_issue'),
     max_alt_m=120.0, extra={
+        'simulation_diagnostics': {
+            'hazard': ('SITE_HAZARD', 'DEPTH', False),
+            'inspection_issue': ('SITE_INSPECTION_ISSUE', 'VISION', False),
+        },
         'ai_slot': 'high_risk_perimeter_ai',
         'actions': ACTION_LABELS,
         'detection_classes': ('hazard', 'signal_degradation', 'inspection_issue'),

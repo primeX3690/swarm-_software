@@ -30,7 +30,7 @@ import plugins
 import profiles
 from ops import sector_demo
 from nav_modes import install
-from navigation import gnss_available
+from navigation import AIRBORNE_STATES, gnss_available
 from ops.engine import OpsEngine, OpsConfig
 from ops.landing_queue import LandingQueue
 from core.vehicle_profiles import set_vehicle_profile
@@ -44,7 +44,7 @@ from perception_plugin import SwarmMode
 
 class OpsOverlay:
     def __init__(self, drones, notify, log_event, hud_label=None, threat_visual=None, spawn_marker=None,
-                 on_kill=None, key_legend_label=None):
+                 on_kill=None, key_legend_label=None, preferred_profile=None):
         keymap.validate_keymap()
         self.drones = drones
         self.notify, self.log_event = notify, log_event
@@ -55,9 +55,17 @@ class OpsOverlay:
         self.active = False
         self.lifecycle = MissionLifecycle()
         self._formation_choices = {}
-        self.profile = profiles.build_mode()
-        self._plugin_specs = plugins.discover(self.profile)
-        self.use_cases = sorted(self._plugin_specs)
+        build = profiles.build_mode()
+        self._plugin_specs = plugins.discover(build)
+        self._profile_plugins = {
+            profile: sorted(pid for pid, spec in self._plugin_specs.items() if spec.group in profiles.allowed_groups(profile))
+            for profile in ('CIVILIAN', 'DEFENCE')
+        }
+        self._profile_selection = {}
+        self.profile = preferred_profile if self._profile_plugins.get(preferred_profile) else build
+        if preferred_profile is not None and not self._profile_plugins.get(self.profile):
+            self.profile = next((profile for profile, ids in self._profile_plugins.items() if ids), build)
+        self.use_cases = self._profile_plugins.get(self.profile, sorted(self._plugin_specs))
         self.uc_index = 0
         self._kill_toggle = False
         self._threat_n = 0
@@ -113,6 +121,51 @@ class OpsOverlay:
             self.engine.set_swarm_mode(self.swarm_mode)
         return self.swarm_mode
 
+    @property
+    def can_switch_profile(self):
+        return all(self._profile_plugins.values())
+
+    @property
+    def profile_name(self):
+        return {'CIVILIAN': 'Civilian', 'DEFENCE': 'Defense', 'FULL': 'Full'}[self.profile]
+
+    def switch_profile(self, clear_scenario):
+        if not self.can_switch_profile:
+            self.notify("Profile switch requires both profiles in this build")
+            return False
+        armed = any(d.state == 'grounded' and getattr(d, 'takeoff_enabled', False) for d in self.drones)
+        if self._takeoff_queue or armed or any(d.state in AIRBORNE_STATES for d in self.drones):
+            self.notify("Finish landing before switching profiles")
+            return False
+
+        # Scenario callbacks run while their original engine and scene are still available.
+        clear_scenario()
+        self._profile_selection[self.profile] = self.current_plugin()
+        self.profile = 'DEFENCE' if self.profile != 'DEFENCE' else 'CIVILIAN'
+        self.use_cases = self._profile_plugins[self.profile]
+        previous = self._profile_selection.get(self.profile)
+        self.uc_index = self.use_cases.index(previous) if previous in self.use_cases else 0
+        self.active = False
+        self.lifecycle = MissionLifecycle()
+        self._mission = self.launched_plugin = self._last_sector_result = None
+        self._anom_i = 0
+        self._rth_queue.clear()
+        self.landing_queue = LandingQueue(spacing_s=0.75)
+        if self.engine is not None:
+            self.engine.clear_mission()
+            self.engine.profile = self.profile
+            self.engine.responder_slots = 2
+            self.engine.cfg.standoff = config.OPS_STANDOFF_M
+        if self.hud_label is not None:
+            self.hud_label.text = ''
+        if self.threat_visual is not None:
+            self.threat_visual(None)
+        self._show_zone(self._current_spec())
+        self.request_frame()
+        self._refresh_key_legend()
+        self.notify(f"{self.profile_name} profile selected. Start / Upload [F1] when ready.")
+        return True
+
     def drone_cognition(self, drone_id):
         if not self.active or self.engine is None:
             return 0, ''
@@ -131,6 +184,12 @@ class OpsOverlay:
             return max(events)[1]
         if self.active and self.lifecycle.phase == 'Autonomous Patrol':
             source = 'EDGE-AI' if self.swarm_mode == SwarmMode.EDGE else 'SWARM AI'
+            if self.profile == 'DEFENCE':
+                matchers = [d.local_nav_fixes.matcher for d in self.drones
+                            if d.state == 'flying' and getattr(d, 'local_nav_fixes', None) is not None]
+                if matchers:
+                    fixed = sum(matcher.fixes > 0 for matcher in matchers)
+                    return f'{source}: Simulated terrain fixes {fixed}/{len(matchers)}'
             return f'{source}: Scanning mission area'
         return ''
 
@@ -383,6 +442,11 @@ class OpsOverlay:
         return True
 
     def start_autonomous(self, offline):
+        if self.lifecycle.phase in ('Auto RTL', 'Operator Return') and any(
+            drone.state in AIRBORNE_STATES for drone in self.drones
+        ):
+            self.notify("F1 - Wait for landing to finish before starting a new mission")
+            return False
         engine = self._ensure()
         engine.hybrid_offline = offline
         return self._launch(engine, autonomous=True)
@@ -545,7 +609,7 @@ class OpsOverlay:
                 eng.online_mode = self._modes[(self._modes.index(eng.online_mode) + 1) % len(self._modes)]
             self.notify(f"F7 — Mode: {eng.online_mode} ({'P2P mesh only' if eng.online_mode == 'OFFLINE' else 'gateway uplink'})")
         elif k == 'f8':
-            pid = self.current_plugin()
+            pid = self.launched_plugin if scenario and self.launched_plugin else self.current_plugin()
             spec = plugins.get(pid, self.profile) if pid else None
             kind = sector_demo.pick_kind(spec, self._anom_i)
             self._anom_i += 1
@@ -570,6 +634,9 @@ class OpsOverlay:
         return True
 
     def _start_for_test(self, eng, scenario):
+        if scenario and self.lifecycle.phase in ('Auto RTL', 'Operator Return', 'Landed'):
+            self.notify("Start / Upload [F1] before running a new mission test")
+            return False
         if scenario and self._mission is not None:
             self.active = True
             return True
