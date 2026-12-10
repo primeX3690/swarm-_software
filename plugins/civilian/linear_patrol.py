@@ -11,12 +11,13 @@ def mission(polyline=((-150, 0), (0, 40), (150, 0)), n_drones=6, passes=2, **_):
 register(PluginSpec(
     sector=SECTOR, id='civil.linear_patrol', group='civilian', title='Power-line / pipeline patrol (utilities)',
     summary='Asset line is split by arc-length across drones; each patrols its segment out-and-back; relief drones rotate in on low battery.',
-    mission=mission, requires=('camera_rgb',), optional=('thermal', 'lidar'), frames=('vtol_wing', 'medium_hex'),
-    anomaly_kinds=('intruder', 'hot_spot', 'vegetation_encroachment', 'conductor_damage', 'pipeline_leak'), max_alt_m=120.0,
+    mission=mission, workflow='linear_inspection.LinearInspection', requires=('camera_rgb',), optional=('thermal', 'lidar'), frames=('vtol_wing', 'medium_hex'),
+    anomaly_kinds=('intruder', 'hot_spot', 'vegetation_encroachment', 'conductor_damage', 'pipeline_leak', 'gas_leak'), max_alt_m=120.0,
     extra={
         'perception': {
             'hot_spot': ('THERMAL_HOTSPOT', 'THERMAL', True),
             'pipeline_leak': ('POSSIBLE_GAS_LEAK', 'THERMAL', True),
+            'gas_leak': ('POSSIBLE_GAS_LEAK', 'THERMAL', True),
             'vegetation_encroachment': ('VEGETATION_ENCROACHMENT', 'VISION', False),
             'conductor_damage': ('CONDUCTOR_DAMAGE', 'VISION', True),
         },

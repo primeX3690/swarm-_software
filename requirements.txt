@@ -1,5 +1,5 @@
 ursina>=7.0
-cryptography>=41.0   # optional: Ed25519 backend (pure-python fallback ed25519_ref.py agar na ho)
+cryptography>=41.0   # AES-GCM emergency bursts and Ed25519 acceleration
 
 # --- v3 additions ---
 numpy>=1.24          # terrain_match, ops engine link matrix

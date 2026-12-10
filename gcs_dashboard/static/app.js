@@ -52,11 +52,35 @@
     listDirty = true;
   }
 
+  function renderEmergencies() {
+    const events = detections.filter(item => item.event_type === 'emergency_burst');
+    document.querySelector('#emergency-panel').hidden = events.length === 0;
+    const cards = events.slice(0, 3).map(event => {
+      const card = document.createElement('article');
+      card.className = 'emergency-card';
+      const title = document.createElement('strong');
+      title.textContent = `D${event.drone_id} · ${event.cause}`;
+      const frame = document.createElement('span');
+      frame.textContent = `Frame captured [${event.frame}] · relayed by D${event.relay}`;
+      const position = document.createElement('span');
+      const gps = Array.isArray(event.gps) ? `GPS ${event.gps.slice(0, 2).map(value => Number(value).toFixed(7)).join(', ')}` : 'GPS unavailable';
+      const vio = Array.isArray(event.vio_xyz) ? ` · VIO ${event.vio_xyz.map(value => Number(value).toFixed(2)).join(', ')} m` : '';
+      position.textContent = `${gps}${vio}`;
+      const battery = document.createElement('span');
+      battery.textContent = `Battery ${Number(event.battery_pct).toFixed(1)}%`;
+      card.append(title, frame, position, battery);
+      return card;
+    });
+    document.querySelector('#emergency-alerts').replaceChildren(...cards);
+  }
+
   function addAlert(event) {
+    if (event.event_id && detections.some(item => item.event_id === event.event_id)) return;
     detections.unshift(event);
     if (detections.length > 100) detections.length = 100;
     listDirty = true;
-    document.querySelector('#alert-count').textContent = String(detections.length);
+    document.querySelector('#alert-count').textContent = String(detections.filter(item => item.event_type !== 'emergency_burst').length);
+    renderEmergencies();
   }
 
   function consume(message) {
@@ -161,7 +185,7 @@
     }
     fleetNode.replaceChildren(fleetFragment);
     const alertFragment = document.createDocumentFragment();
-    for (const event of detections.slice(0, 30)) {
+    for (const event of detections.filter(item => item.event_type !== 'emergency_burst').slice(0, 30)) {
       const row = document.createElement('div'); row.className = 'alert-row';
       const label = document.createElement('strong'); label.textContent = event.label || event.kind || event.event_type || 'Detection';
       const meta = document.createElement('span'); meta.className = 'meta';

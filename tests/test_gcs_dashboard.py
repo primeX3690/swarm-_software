@@ -73,3 +73,26 @@ def test_dashboard_websocket_receives_live_telemetry(tmp_path):
             assert response.status_code == 200
             message = socket.receive_json()
             assert message['type'] == 'telemetry' and message['drone']['drone_id'] == 'D7'
+
+
+def test_emergency_publisher_reuses_durable_gcs_events(tmp_path, monkeypatch):
+    from gcs_dashboard.publisher import TelemetryPublisher
+
+    manifest_path = tmp_path / 'manifest.json'
+    _manifest(manifest_path)
+    app = create_app(manifest_path, tmp_path / 'events.sqlite3')
+    alert = {'id': 'EMERGENCY:7:one', 'drone': '7', 'cause': 'FREEFALL_MOTOR_FAIL', 'frame': 'EV-7-1',
+             'relay': '2', 'battery_pct': 52.7, 'vio_xyz': [1.5, 2.0, 4.5], 'gps': None}
+    with TestClient(app) as client:
+        publisher = TelemetryPublisher('http://localhost:8000', interval_s=60.0)
+        try:
+            monkeypatch.setattr(publisher, '_post', lambda path, payload: client.post(path, json=json.loads(payload)).json())
+            publisher.submit_emergencies([alert])
+            publisher._publish_emergencies(tuple(publisher._emergencies.values()))
+            publisher.submit_emergencies([alert])
+            assert not publisher._emergencies
+            event, = client.get('/api/state').json()['detections']
+            assert event['event_type'] == 'emergency_burst'
+            assert event['label'] == alert['cause'] and event['frame'] == alert['frame']
+        finally:
+            publisher.close()

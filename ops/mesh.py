@@ -14,7 +14,8 @@ from collections import deque
 from config import HOP_KEY
 from crypto_identity import get_default_authority, verify_signature
 
-SIGNED_KINDS = {'CBAA', 'THREAT', 'MISSION', 'REVOKE', 'REPORT', 'PERCEPTION_SAMPLE', 'INSPECTION'}
+SIGNED_KINDS = {'CBAA', 'THREAT', 'MISSION', 'REVOKE', 'REPORT', 'PERCEPTION_SAMPLE', 'INSPECTION',
+                'EMERGENCY_BURST', 'SAR_ASSIST'}
 
 
 def _canon(kind, src, body):
@@ -67,13 +68,13 @@ class Mesh:
                 continue
             self.q.append((self.t + self.latency * (0.5 + self.rng.random()), dst, msg))
 
-    def due(self, t):
+    def due(self, t, *, kinds=None):
         self.t = t
         out = []
         keep = deque()
         while self.q:
             item = self.q.popleft()
-            (out if item[0] <= t else keep).append(item)
+            (out if item[0] <= t and (kinds is None or item[2]['kind'] in kinds) else keep).append(item)
         self.q = keep
         self.delivered += len(out)
         return out

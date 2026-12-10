@@ -204,6 +204,13 @@ def build_package(mode, sector, out_dir='dist', package_name=None):
         shutil.copy2(ROOT / 'plugins' / group / '__init__.py', plugin_group_root / '__init__.py')
         plugin_source = ROOT / 'plugins' / group / f'{plugin_module}.py'
         shutil.copy2(plugin_source, plugin_group_root / plugin_source.name)
+        if spec.workflow:
+            source_dir = plugin_source.parent / '_workflows'
+            target_dir = plugin_group_root / '_workflows'
+            target_dir.mkdir()
+            workflow_module = spec.workflow.split('.')[0]
+            for name in ('__init__.py', 'common.py', f'{workflow_module}.py'):
+                shutil.copy2(source_dir / name, target_dir / name)
         slot_source = ROOT / 'plugins' / group / 'models' / plugin_module
         slot_target = plugin_group_root / 'models' / plugin_module
         if slot_source.is_dir():

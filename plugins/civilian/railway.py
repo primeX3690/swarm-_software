@@ -11,7 +11,7 @@ def mission(polyline=((-150, 0), (0, 40), (150, 0)), n_drones=6, passes=2, **_):
 register(PluginSpec(
     sector=SECTOR, id='civil.railway', group='civilian', title='Railway autonomous track patrol',
     summary='Track centre-line split by chainage across drones; out-and-back patrol; obstruction/trespass alerts carry photo + chainage to the control room.',
-    mission=mission, requires=('camera_rgb', 'thermal'), optional=('lidar', 'rtk'), frames=('vtol_wing', 'medium_hex'),
+    mission=mission, workflow='linear_inspection.LinearInspection', requires=('camera_rgb', 'thermal'), optional=('lidar', 'rtk'), frames=('vtol_wing', 'medium_hex'),
     anomaly_kinds=('track_obstruction', 'trespasser', 'rail_defect', 'vegetation_encroachment', 'hot_axle', 'cabinet_open'), max_alt_m=120.0,
     extra={
         'perception': {

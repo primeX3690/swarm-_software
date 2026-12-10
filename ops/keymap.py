@@ -58,6 +58,9 @@ SIMULATION_BINDINGS = (
     ('8', 'Decentralized swarm AI mode'),
     ('9', 'Civilian or Defense profile'),
     ('f10', 'Sector simulation test'),
+    ('insert', 'Simulate physical tamper'),
+    ('end', 'Simulate obstacle entanglement'),
+    ('delete', 'Simulate propulsion failure'),
 )
 
 SCENARIO_NAMES = {
@@ -94,4 +97,5 @@ def legend_lines():
         'I Mesh  Q GPS/VIO  V Link-cut  S Join  R Staggered RTH  D Vehicle profile  B Battery/relay',
         'X/Z Previous/Next sector  A/N/W Context actions 1/2/3',
         'F Spoof  5 Wind/Turbulence  6 Waypoints  7 Hybrid navigation  8 Swarm AI mode  9 Profile',
+        'Insert Tamper  End Entanglement  Delete Propulsion failure',
     )

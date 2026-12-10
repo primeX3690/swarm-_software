@@ -36,6 +36,7 @@ class PluginSpec:
     extra: dict = field(default_factory=dict)
     sector: str = ''                 # ONE sellable sector inside the group (agri, mining, railway, ... / surveillance, convoy_security)
     ai_slot: str = ''
+    workflow: str = ''               # lazy simulator module and controller class
 
     def __post_init__(self):
         if self.extra is None:
@@ -47,6 +48,13 @@ class PluginSpec:
     def ai_model_path(self):
         module = self.mission.__module__.rsplit('.', 1)[-1]
         return os.path.join(os.path.dirname(__file__), self.group, 'models', module, 'best.pt')
+
+    def operational_factory(self):
+        if self.group != 'civilian' or not self.workflow:
+            return None
+        module_name, factory = self.workflow.split('.')
+        module = importlib.import_module(f'plugins.{self.group}._workflows.{module_name}')
+        return getattr(module, factory)
 
 
 def register(spec):
@@ -77,11 +85,15 @@ def get(plugin_id, profile=None):
     return found[plugin_id]
 
 
-def launch(engine, plugin_id, profile=None, **params):
+def launch(engine, plugin_id, profile=None, *, operational=False, **params):
     """Plugin ke mission ko engine pe configure + upload karo. Returns the mission spec used."""
     spec = get(plugin_id, profile)
     if spec.configure:
         spec.configure(engine)
     mission = spec.mission(**params)
-    engine.upload_mission(dict(mission, plugin_id=spec.id))
+    factory = spec.operational_factory() if operational else None
+    upload = dict(mission, plugin_id=spec.id)
+    if factory is not None:
+        upload['members'] = [str(d.id) for d in engine.alive() if d.state != 'landed']
+    engine.upload_mission(upload, workflow_factory=factory)
     return mission

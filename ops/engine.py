@@ -29,6 +29,7 @@ import numpy as np
 from ursina import Vec3
 
 import config
+from blackbox_alert import Blackbox, KIND as EMERGENCY_BURST
 from dag_consensus import sync_dags_hardened
 from navigation import nav_pos, nav_target
 from nav_modes import NavModeSupervisor
@@ -135,6 +136,12 @@ class Agent:
             return
         self.seen.add(m['id'])
         kind, b = m['kind'], m['body']
+        if kind == EMERGENCY_BURST:
+            self.e.blackbox.accept(self, m)
+            return
+        if kind == 'SAR_ASSIST':
+            if self.e.workflow is not None:
+                self.e.workflow.receive_assist(self, src, b)
         if kind == 'HB':
             self._on_hb(src, b)
             return
@@ -485,13 +492,15 @@ class Agent:
         if finishing and perception.inspection is inspection:
             perception.finish(t)
 
-    def _report_anomaly(self, t, aid, kind, offset, observation):
+    def _report_anomaly(self, t, aid, kind, offset, observation, *, exact_loc=None, details=None):
         d = self.d
         self.anom_seen.add(aid)
         me = nav_pos(d)
         noise = 0.08 if observation else 0.3
-        loc = (round(me.x + offset[0] + random.gauss(0, noise), 1),
-               round(me.z + offset[1] + random.gauss(0, noise), 1))
+        loc = exact_loc if exact_loc is not None else (
+            round(me.x + offset[0] + random.gauss(0, noise), 1),
+            round(me.z + offset[1] + random.gauss(0, noise), 1),
+        )
         photo = hashlib.sha256(f"frame:{aid}:{t:.2f}:{self.id}".encode()).hexdigest()[:10]
         gps = self.e.to_latlon(loc)
         label = observation.label if observation else kind
@@ -500,7 +509,8 @@ class Agent:
             text += f" GPS: {gps[0]:.6f},{gps[1]:.6f}"
         if observation:
             text += f" | {label} ({observation.confidence:.0%})"
-        self.e.alerts.append((t, text + " Sent", self.id))
+        if not details or not details.get('relay_to_gcs'):
+            self.e.alerts.append((t, text + " Sent", self.id))
         body = {'aid': aid, 'kind': kind, 'loc': list(loc), 'photo': photo, 'by': self.id}
         if gps:
             body['gps'] = [round(gps[0], 7), round(gps[1], 7)]
@@ -512,11 +522,21 @@ class Agent:
                 body['reading'] = round(observation.reading, 2)
             self.perception.note_detection(label, loc, t)
             event += f"|{label}|confidence={body['confidence']:.2f}"
+        if details:
+            body.update(details)
         d.mission_data.setdefault('reports', []).append(body)
+        if self.e.workflow is not None and details and details.get('relay_to_gcs'):
+            self.e.workflow.receive_report(self, body)
         self.e.log_event(d, event)
         self.send('REPORT', body, ttl=6, msg_id=f"REP:{aid}")
         critical = kind in self._critical_kinds()
-        self.capture_evidence('photo', f"ANOMALY:{kind}", critical=critical or bool(observation and observation.priority), loc=loc)
+        payload = None
+        if body.get('capture_mode') == 'close-up':
+            from evidence import sim_payload
+
+            payload = sim_payload(photo, 'photo', size=600_000)
+        self.capture_evidence('photo', f'ANOMALY:{kind}', critical=critical or bool(observation and observation.priority),
+                              loc=loc, payload=payload)
         if critical:
             self.capture_evidence('video', f"ANOMALY:{kind}", critical=True, loc=loc)
 
@@ -526,11 +546,11 @@ class Agent:
         from evidence import CRITICAL_KINDS
         return CRITICAL_KINDS
 
-    def capture_evidence(self, kind, reason, critical=False, loc=None):
+    def capture_evidence(self, kind, reason, critical=False, loc=None, payload=None):
         """Capture photo/video for a problem; its sha256 is committed to the signed DAG ledger (spreads over the mesh)."""
         me = nav_pos(self.d)
         pos = loc if loc is not None else (me.x, me.z)
-        it = self.evidence.capture(kind, reason, pos, self.e.t, critical=critical)
+        it = self.evidence.capture(kind, reason, pos, self.e.t, critical=critical, payload=payload)
         self.e.log_event(self.d, f"EVIDENCE|{it.eid}|{kind}|{reason}|sha={it.sha256[:16]}")
         self.e.operator_inbox.committed[it.eid] = it.sha256
         return it
@@ -559,12 +579,16 @@ class Agent:
         self.d.mission_data.setdefault('reports', [])
         if not any(r['aid'] == b['aid'] for r in self.d.mission_data['reports']):
             self.d.mission_data['reports'].append(b)
+        if self.e.workflow is not None and b.get('relay_to_gcs'):
+            self.e.workflow.receive_report(self, b)
         if self.is_gateway and self.e.online:
             self.e.push_cloud(b)
 
     # ------------------------------------------------------------------ control
     def tick(self, dt, t, *, transit=False, returning=False):
         d, cfg = self.d, self.e.cfg
+        workflow = self.e.workflow
+        operational = workflow is not None and self.mission is not None and self.mission['id'] == workflow.mission['id']
         if self.e.cut_gps_all and not getattr(d, 'gnss_denied', False):
             d.gnss_denied = True
         # heartbeat
@@ -591,7 +615,7 @@ class Agent:
         if self.cb_t <= 0 or self.cb_force:
             if self.cb_t <= 0:
                 self.cb_t = cfg.cbaa_period
-            if not returning:
+            if not returning and not operational:
                 self._auction(t)
             if self.cb_force or self.cb_t == cfg.cbaa_period:
                 self.send('CBAA', self._cbaa_msg())
@@ -603,6 +627,10 @@ class Agent:
             self.perception.finish(t)
             return
         self._sense_threats(t)
+        if operational:
+            if not transit and workflow.handles(self):
+                workflow.fly(self, dt)
+            return
         if self.threat_active() or d.battery <= cfg.swap_pct:
             self.perception.finish(t)
         self._scan_anomalies(t, transit=transit)
@@ -800,6 +828,8 @@ class OpsEngine:
         self.by_id = {}
         self.agents = {}
         self.mesh = Mesh(self.cfg.comm_range, seed=seed)
+        self.blackbox = Blackbox(self)
+        self.workflow = None
         self.links = []
         self._idx = {}
         self._nb = {}
@@ -855,6 +885,7 @@ class OpsEngine:
     def clear_mission(self):
         """End the simulation sortie while retaining aircraft, ledgers, and evidence."""
         self.mission_id = None
+        self.workflow = None
         self._mission_alert_start = len(self.alerts)
         self.world_anomalies.clear()
         self.threats.clear()
@@ -880,6 +911,10 @@ class OpsEngine:
 
     def radio(self, agent, m):
         nb = self._nb.get(agent.id, ())
+        if m['kind'] == EMERGENCY_BURST:
+            if agent.d.compromised:
+                return
+            nb = [peer for peer in nb if self.blackbox.rf_link(agent.d, self.by_id[peer])]
         self.mesh.broadcast(agent.id, m, nb)
 
     def neighbour_drones(self, d):
@@ -922,6 +957,11 @@ class OpsEngine:
     def ground_link_available(self):
         return self.ground_link_up and not self.hybrid_offline
 
+    def can_reach_ground(self, drone):
+        p, base = drone.position, self.cfg.base
+        return (self.ground_link_available and drone.state != 'destroyed' and not drone.compromised
+                and math.hypot(p.x - base[0], p.z - base[1]) <= self.cfg.ground_range)
+
     def operator_send(self, kind, body, *, onboard=False):
         """Send an operator message, optionally loading it locally into simulated aircraft."""
         if not onboard and not self.ground_link_available:
@@ -934,13 +974,16 @@ class OpsEngine:
                 self.agents[str(d.id)].on_message(dict(m))
         return True
 
-    def upload_mission(self, spec, *, onboard=False):
+    def upload_mission(self, spec, *, onboard=False, workflow_factory=None):
         spec = dict(spec)
+        if not onboard and not self.ground_link_available:
+            return self.operator_send('MISSION', spec)
         spec.setdefault('id', f"M{random.getrandbits(24):x}")
         spec.setdefault('t0', self.t)
         if spec['kind'] == 'formation_patrol':
             spec.setdefault('members', [str(d.id) for d in self.alive() if d.state != 'landed'])
         self.mission_id = spec['id']
+        self.workflow = workflow_factory(self, spec) if workflow_factory else None
         xs = []
         if 'rect' in spec:
             x0, z0, x1, z1 = spec['rect']
@@ -1015,6 +1058,7 @@ class OpsEngine:
     # ------------------------------------------------------------------ step
     def _compute_links(self):
         al = [d for d in self.alive()]
+        self._alive_list = al
         n = len(al)
         self._idx = {str(d.id): i for i, d in enumerate(al)}
         self._nb = {str(d.id): [] for d in al}
@@ -1039,23 +1083,36 @@ class OpsEngine:
             if m < 1.0:
                 self.stats['collisions'] += 1
                 self.stats.setdefault('collision_t', []).append(round(self.t, 1))
-        self._alive_list = al
 
     def step(self, dt, *, transit=False, returning=False):
         """PRE-move: messaging + decisions (sets drone.velocity). Caller then moves drones + updates navigation."""
-        self.t += dt
-        t = self.t
         for th in self.threats.values():
             th['pos'][0] += th['vel'][0] * dt
             th['pos'][1] += th['vel'][1] * dt
+        self._tick_mesh(dt, idle=False)
+        t = self.t
+        for d in self.alive():
+            if not self.blackbox.controls(d):
+                self.agents[str(d.id)].tick(dt, t, transit=transit, returning=returning)
+        if self.workflow is not None:
+            self.workflow.tick(returning=returning)
+        self._update_online()
+
+    def step_idle(self, dt):
+        """Maintain emergency communications when the operator flies manually."""
+        self._tick_mesh(dt, idle=True)
+
+    def _tick_mesh(self, dt, *, idle):
+        previous = self.t
+        self.t += dt
+        t = self.t
         self._compute_links()
-        for _, dst, m in self.mesh.due(t):
+        kinds = {EMERGENCY_BURST} if idle else None
+        for _, dst, m in self.mesh.due(t, kinds=kinds):
             a = self.agents.get(dst)
             if a is not None and a.d.state != 'destroyed':
                 a.on_message(dict(m))
-        for d in self.alive():
-            self.agents[str(d.id)].tick(dt, t, transit=transit, returning=returning)
-        self._update_online()
+        self.blackbox.tick(previous, t)
 
     def _update_online(self):
         want = self.online_mode == 'ONLINE' or (self.online_mode == 'AUTO' and self.uplink_up)
@@ -1116,6 +1173,8 @@ class OpsEngine:
     # ------------------------------------------------------------------ status / HUD
     def tasks_progress(self):
         """(done, total) over coverage tasks in the most-informed agent's view."""
+        if self.workflow is not None:
+            return self.workflow.progress()
         best = (0, 0)
         for a in self.agents.values():
             tot = [k for k, tk in a.tasks.items() if tk.kind != 'shadow']

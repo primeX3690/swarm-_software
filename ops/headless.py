@@ -142,7 +142,8 @@ def tick(eng, dt):
     if getattr(eng, 'wind', None) is not None:
         eng.wind.update(dt)
     for d in eng.alive():
-        d.move(dt)
+        if not eng.blackbox.controls(d):
+            d.move(dt)
     update_swarm_navigation(eng._alive_list if hasattr(eng, '_alive_list') else eng.alive(), dt, eng.links)
     eng.post(dt)
 

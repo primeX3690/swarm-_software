@@ -176,6 +176,16 @@ class MissionLifecycle:
             self.phase = 'Mission Interrupted'
             return
         engine = self.engine
+        if engine.workflow is not None:
+            done, expected = engine.workflow.progress()
+            self.progress = done / expected if expected else 0.0
+            if done == expected:
+                self.phase = 'Auto RTL'
+                self._return_flyers(drones)
+            elif not any(d.state in ('grounded', 'takeoff', 'flying', 'rth', 'landing') for d in drones):
+                if not engine.workflow.needs_service():
+                    self.phase = 'Mission Interrupted'
+            return
         if self.mission['kind'] == 'formation_patrol':
             duration = tasks.polyline_length(self.mission['path']) / self.mission['speed']
             elapsed = engine.t - self._work_start - self.mission.get('start_delay', 0.0)

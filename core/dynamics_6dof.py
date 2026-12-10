@@ -42,6 +42,7 @@ class Dynamics6DOF:
         self.vehicle_type = str(vehicle_type).upper()
         self.profile = get_profile(self.vehicle_type)
         self.state = state or RigidBodyState()
+        self.thrust_to_weight = 1.0
         self._inertia = np.asarray(self.profile.inertia_tensor, dtype=float)
         if self._inertia.shape != (3, 3) or not np.all(np.isfinite(self._inertia)):
             raise ValueError('inertia_tensor must be a finite 3x3 matrix')
@@ -116,6 +117,7 @@ class Dynamics6DOF:
             ))
             required_up = max(0.0, command_accel[1] + _GRAVITY - wind_accel[1] - drag[1])
             thrust = min(profile.mass_kg * 20.0, profile.mass_kg * required_up / max(up[1], 0.25))
+            self.thrust_to_weight = thrust / (profile.mass_kg * _GRAVITY)
             force = thrust * up + drag + profile.mass_kg * (wind_accel + np.array((0.0, -_GRAVITY, 0.0)))
             acceleration = force / profile.mass_kg
         else:

@@ -23,7 +23,7 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-SKIP_DIRS = {'__pycache__', '.git', 'dist', 'reports_tmp', '.pytest_cache', 'venv'}
+SKIP_DIRS = {'__pycache__', '.git', 'dist', 'reports_tmp', '.pytest_cache', 'venv', '.venv'}
 GROUP_EXCLUDE = {
     'civilian': {'dirs': ['plugins/defence'], 'files': ['docs/USECASES_DEFENCE.md', 'tests/test_plugins_defence.py', 'build_variant.py', 'tests/test_profiles.py', 'tests/test_sector_build.py', 'docs/USECASES.md', 'docs/ARCHITECTURE_TREE.md', 'docs/SECTORS.md', 'tools/gen_tree.py', 'tools/gen_sectors.py', 'tools/gen_usecases.py',
                                                        'reports/sector_matrix.json', 'reports/sector_matrix.md',
@@ -76,8 +76,13 @@ def sector_exclusions(variant, sectors, src):
         raise SystemExit(f"unknown sector(s) {sorted(unknown)} for {variant}; available: {sorted(set(table.values()))}")
     files, markers = [], []
     prefix = 'civil' if group == 'civilian' else 'def'
+    selected_workflows = set()
     for fn, sec in table.items():
         if sec in sectors:
+            with open(os.path.join(src, GROUP_DIR[group], fn), encoding='utf-8') as plugin:
+                workflow = re.search(r"workflow=['\"]([a-z_]+)\.", plugin.read())
+            if workflow:
+                selected_workflows.add(workflow[1] + '.py')
             continue
         mod = fn[:-3]
         files.append(f"{GROUP_DIR[group]}/{fn}")
@@ -89,6 +94,12 @@ def sector_exclusions(variant, sectors, src):
     files += ['reports/sector_matrix.json', 'reports/sector_matrix.md']
     if group == 'civilian':
         files.append('plugins/civilian/sectors.py')   # optional helper; narrow builds use ops.sector_algorithms
+        workflows = 'plugins/civilian/_workflows'
+        source = os.path.join(src, workflows)
+        if os.path.isdir(source):
+            shared = {'__init__.py', 'common.py'} if selected_workflows else set()
+            files += [f'{workflows}/{name}' for name in os.listdir(source)
+                      if name.endswith('.py') and name not in selected_workflows | shared]
     files += VENDOR_ONLY
     return files, sorted(set(markers))
 

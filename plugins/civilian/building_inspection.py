@@ -11,7 +11,7 @@ def mission(footprint=((-30, -20), (30, -20), (30, 20), (-30, 20), (-30, -20)), 
 register(PluginSpec(
     sector=SECTOR, id='civil.building_inspection', group='civilian', title='Building facade & roof inspection',
     summary='Drones split the building footprint loop; each pass is one inspection level; every defect is photo-hashed, geo-tagged and relayed.',
-    mission=mission, requires=('camera_rgb',), optional=('thermal', 'lidar', 'rtk'), frames=('small_quad', 'medium_hex'),
+    mission=mission, workflow='terrain_mapping.TerrainMapping', requires=('camera_rgb',), optional=('thermal', 'lidar', 'rtk'), frames=('small_quad', 'medium_hex'),
     anomaly_kinds=('crack', 'water_seepage', 'roof_damage', 'facade_spalling', 'solar_panel_fault'), max_alt_m=120.0,
     extra={
         'perception': {

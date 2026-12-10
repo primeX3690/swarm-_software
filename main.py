@@ -64,6 +64,7 @@ from jammer import create_jammer_zone, update_signal
 from ops.ursina_bridge import OpsOverlay      # v3: mission-ops overlay (F1-F9), see ops/ursina_bridge.py
 from ops.keymap import SCENARIO_NAMES, legend_lines
 from ops.scenario_controller import ScenarioController
+from blackbox_alert import CAPTURE_TAMPER, ENTANGLED_STALL, FREEFALL_MOTOR_FAIL
 from ops.hybrid_navigation import HybridNavigation
 
 
@@ -175,6 +176,7 @@ security_label = Text(text="Compromised Units: 0", position=(-0.85, 0.20), scale
 rf_label = Text(text="RF: -", position=(-0.85, 0.16), scale=0.75, color=color.azure)
 nav_label = Text(text="NAV: -", position=(-0.85, 0.12), scale=0.75, color=color.yellow)
 ops_label = Text(text="", position=(-0.85, 0.06), scale=0.7, color=color.lime)     # v3 ops HUD (F1-F9)
+emergency_card = Text(text='', position=(0.14, 0.16), scale=0.9, color=color.orange, background=True, enabled=False)
 proof_label = Text(text="", position=(0.15, 0.34), scale=0.75, color=color.white, background=True)
 proof_label.enabled = False
 notification_label = Text(text="", position=(0, -0.32, 0), origin=(0, 0), scale=1.05, color=color.yellow, background=True)
@@ -566,6 +568,8 @@ def _render_scenario():
             action_banner.text = "Select a formation and start the mission"
         elif returning:
             action_banner.text = f"{returning} aircraft returning or landing"
+        elif ops.active and ops.engine.workflow is not None and ops.engine.workflow.status:
+            action_banner.text = ops.engine.workflow.status
         else:
             action_banner.text = "Coverage tracking active"
     controls.x = window.aspect_ratio / 2 - 0.11
@@ -598,12 +602,16 @@ def _render_waypoints():
     if not waypoints_on or not ops.engine:
         waypoint_mesh.enabled = False
         return
-    agent = next((a for a in ops.engine.agents.values() if a.mission and a.d.state != 'destroyed'), None)
-    paths = tuple(tuple(task.waypoints) for task in agent.tasks.values() if task.waypoints) if agent else ()
+    if ops.engine.workflow is not None:
+        paths = ops.engine.workflow.paths()
+    else:
+        agent = next((a for a in ops.engine.agents.values() if a.mission and a.d.state != 'destroyed'), None)
+        paths = tuple(tuple((x, 0.11, z) for x, z in task.waypoints)
+                      for task in agent.tasks.values() if task.waypoints) if agent else ()
     if paths != waypoint_path:
         vertices = [
-            Vec3(x, 0.11, z)
-            for path in paths for segment in zip(path, path[1:]) for x, z in segment
+            Vec3(*point)
+            for path in paths for segment in zip(path, path[1:]) for point in segment
         ]
         if vertices:
             waypoint_mesh.model = _line_segments(vertices, 2)
@@ -625,6 +633,31 @@ if os.environ.get('SWARMOS_GCS_URL'):
     from gcs_dashboard.publisher import TelemetryPublisher
 
     gcs_telemetry = TelemetryPublisher(os.environ['SWARMOS_GCS_URL'])
+
+
+FAILURE_CONTROLS = {'insert': CAPTURE_TAMPER, 'end': ENTANGLED_STALL, 'delete': FREEFALL_MOTOR_FAIL}
+
+
+def _render_emergencies():
+    delivered = ops.engine.blackbox.delivered if ops.engine is not None else {}
+    emergency_card.enabled = bool(delivered)
+    if not delivered:
+        return
+    recent = list(delivered.values())[-2:]
+    lines = [f"GCS EMERGENCY ALERT  [{len(delivered)} received]"]
+    for alert in reversed(recent):
+        x, y, z = alert['vio_xyz']
+        gps = alert['gps']
+        gps_label = 'GPS' if alert['gps_reference'] == 'mission' else 'SIM GPS'
+        location = f"{gps_label} {gps[0]:.7f}, {gps[1]:.7f}" if gps else "GPS unavailable"
+        lines.extend((
+            f"D{alert['drone']}  {alert['cause']}  |  Battery {alert['battery_pct']:.1f}%",
+            f"Frame captured [{alert['frame']}] via D{alert['relay']}",
+            f"{location}  |  VIO {x:.2f}, {y:.2f}, {z:.2f} m",
+        ))
+    text = "\n".join(lines)
+    if emergency_card.text != text:
+        emergency_card.text = text
 
 
 def update():
@@ -650,21 +683,30 @@ def update():
         threat_entity.scale = 1.2 + pulse * 0.4
 
     ops.service_flight_queues(dt)
+    if ops.engine is not None:
+        ops.engine.blackbox.rf_link = link_still_up
+        ops.engine.blackbox.gps_available = lambda drone: gnss_available(drone, spectrum)
+        if not ops.active:
+            ops.engine.step_idle(dt)
     if ops.active:
         obstacle_geometry = ((tuple(obstacle_entity.position), config.OBSTACLE_RADIUS),) if obstacle_on else ()
         transit = ops.pre(dt, service_queues=False, obstacles=obstacle_geometry)
         for idx, d in enumerate(drones):
             _, d.perception_status = ops.drone_cognition(d.id)
+            if ops.engine.blackbox.controls(d):
+                continue
             if d.state == 'flying':
                 if d.id in transit:
                     d.velocity = transit[d.id]
                 _apply_scenario_steering(d, idx)
-                if d.id in transit:
+                if d.id in transit or ops.engine.workflow is not None:
                     boids.safety_pass(d, drones)
             d.move(dt, wind_force)
     else:
         for idx, d in enumerate(drones):
             d.perception_status = ''
+            if ops.engine is not None and ops.engine.blackbox.controls(d):
+                continue
             if d.state != 'flying':
                 d.move(dt, wind_force)
                 continue
@@ -738,6 +780,8 @@ def update():
             else 'EDGE_AUTONOMOUS'
         )
         gcs_telemetry.submit(drones, default_mode)
+    if gcs_telemetry is not None and ops.engine is not None and ops.engine.blackbox.delivered:
+        gcs_telemetry.submit_emergencies(ops.engine.blackbox.delivered.values())
 
     sync_timer += 1
     if sync_timer >= SYNC_INTERVAL:
@@ -771,6 +815,7 @@ def update():
         + "\nNavigation lights: cyan GPS | amber onboard"
     )
     _render_scenario()
+    _render_emergencies()
 
 
 FORMATION_KEYS = ('1', '2', '3', '4')
@@ -785,6 +830,15 @@ def _sector_simulation_test():
 
 def dispatch_control(key):
     global current_mode, heatmap_on, waypoints_on, show_nav_ghosts
+    if key in FAILURE_CONTROLS:
+        engine = ops._ensure()
+        target = next((drone for drone in drones
+                       if drone.state == 'flying' and not engine.blackbox.controls(drone)), None)
+        if target is not None and engine.blackbox.inject(target, FAILURE_CONTROLS[key]):
+            show_notification(f"Simulated {FAILURE_CONTROLS[key]} on D{target.id}")
+        else:
+            show_notification("No eligible flying aircraft for the failure test")
+        return
     simulation_test = _sector_simulation_test() if key == 'f10' else None
     if simulation_test or key in SCENARIO_NAMES:
         name, activate = simulation_test or (SCENARIO_NAMES[key], _activate_scenario)

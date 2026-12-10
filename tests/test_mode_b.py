@@ -17,7 +17,7 @@ class MD:
 def test_main_does_not_call_random_walk_planner():
     src = open(os.path.join(ROOT, 'main.py'), encoding='utf-8').read()
     code = '\n'.join(l for l in src.splitlines() if not l.lstrip().startswith('#'))
-    assert 'apply_individual_behavior' not in code and 'mode_b' not in code
+    assert re.search(r'\b(?:apply_individual_behavior|mode_b)\b', code) is None
     assert code.count('apply_rl_behavior(') == 1
 
 

@@ -12,12 +12,12 @@ def mission(rect=(-100, -60, 100, 60), n_drones=6, swath=15.0, **_):
 register(PluginSpec(
     sector=SECTOR, id='civil.agri', group='civilian', title='Precision agriculture scouting',
     summary='One-click field split: drones divide the field into strips, cover it with multispectral swath, flag stress patches.',
-    mission=mission, requires=('camera_ms',), optional=('rtk', 'thermal'), frames=('small_quad', 'vtol_wing'),
+    mission=mission, workflow='agriculture.Agriculture', requires=('camera_ms',), optional=('rtk', 'thermal'), frames=('small_quad', 'vtol_wing'),
     anomaly_kinds=('pest', 'dry_patch', 'waterlogging', 'crop_disease'), max_alt_m=120.0,
     extra={
         'perception': {
             'pest': ('CROP_PEST', 'VISION', False),
-            'crop_disease': ('CROP_DISEASE', 'VISION', False),
+            'crop_disease': ('CROP_DISEASE', 'NDVI', False),
             'dry_patch': ('CROP_STRESS', 'NDVI', False),
             'waterlogging': ('WATERLOGGING', 'NDVI', False),
         },

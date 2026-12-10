@@ -31,6 +31,8 @@ def _assert_package_loads(package, expected_plugin, expected_mode):
 def test_civilian_mining_package_contains_only_its_plugin_and_slot(tmp_path):
     package = build_packager.build_package('CIVILIAN', 'MINING', tmp_path)
     assert _plugin_files(package, 'civilian') == ['__init__.py', 'mining.py']
+    workflows = package / 'drone_node' / 'plugins' / 'civilian' / '_workflows'
+    assert {file.name for file in workflows.glob('*.py')} == {'__init__.py', 'common.py', 'terrain_mapping.py'}
     assert not os.path.exists(os.path.join(package, 'drone_node', 'plugins', 'defence'))
     assert os.path.isfile(os.path.join(package, 'drone_node', 'plugins', 'civilian', 'models', 'mining', 'slot.json'))
     assert not os.path.exists(os.path.join(package, 'drone_node', 'plugins', 'civilian', 'models', 'agri'))

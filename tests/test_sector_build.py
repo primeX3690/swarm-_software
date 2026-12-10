@@ -37,7 +37,7 @@ def test_defence_surveillance_build_excludes_civilian_and_other_defence_sector()
     with tempfile.TemporaryDirectory() as out:
         d, _ = build_variant.build('defence', out, src=ROOT, sectors=['surveillance'])
         files = sorted(f for f in os.listdir(os.path.join(d, 'plugins', 'defence')) if f.endswith('.py'))
-        assert files == ['__init__.py', 'contain_track.py', 'recon.py'], files
+        assert files == ['__init__.py', 'airspace_monitor.py', 'contain_track.py', 'recon.py'], files
         assert not os.path.exists(os.path.join(d, 'plugins', 'civilian'))
         assert not os.path.exists(os.path.join(d, 'plugins', 'defence', 'overwatch.py'))
 

@@ -14,7 +14,7 @@ def mission(rect=(-100, -60, 100, 60), n_drones=6, swath=12.0, **_):
 register(PluginSpec(
     sector=SECTOR, id='civil.mining', group='civilian', title='Mining survey & safety monitoring',
     summary='Pit/stockpile LiDAR survey, methane/dust sensing, slope-movement flags. Customer-trained AI loads as a signed model package.',
-    mission=mission, requires=('lidar', 'gas_sensor'), optional=('thermal', 'rtk'), frames=('medium_hex', 'heavy_lift'),
+    mission=mission, workflow='terrain_mapping.TerrainMapping', requires=('lidar', 'gas_sensor'), optional=('thermal', 'rtk'), frames=('medium_hex', 'heavy_lift'),
     anomaly_kinds=('gas_leak', 'slope_instability', 'stockpile_deviation', 'equipment_fault', 'structural_crack'), max_alt_m=120.0,
     extra={
         'perception': {

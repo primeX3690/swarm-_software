@@ -170,6 +170,7 @@ class Drone(Entity):
         self.attitude = state.attitude
         self.angular_rates = state.angular_rates
         self.acceleration = state.acceleration
+        self.motor_thrust_ratio = self.dynamics_6dof.thrust_to_weight
         self.rotation_x = math.degrees(state.attitude[1])
         self.rotation_y = math.degrees(state.attitude[2])
         self.rotation_z = math.degrees(state.attitude[0])
@@ -178,6 +179,9 @@ class Drone(Entity):
 
     # def move(self, dt):
     def move(self, dt, wind_force=None):
+        if self.state == 'destroyed':
+            self.label.text = f"D{self.id} | FAILED"
+            return
 
         # --- Grounded: waiting for takeoff ---
         if self.state == 'grounded':

@@ -470,6 +470,10 @@ class OpsOverlay:
         formation = self.selected_formation(spec)
         mission = self._sector_mission(spec, formation, len(members), eng.cfg.swath, eng.cfg.speed)
         mission['plugin_id'] = spec.id
+        workflow_factory = spec.operational_factory() if autonomous else None
+        if workflow_factory is not None:
+            mission['members'] = [str(d.id) for d in members]
+            mission['scene_scaled'] = True
         if autonomous and mission['kind'] == 'formation_patrol':
             mission['members'] = [str(d.id) for d in members]
             mission['start_delay'] = 0.0
@@ -477,7 +481,7 @@ class OpsOverlay:
             # Old task IDs can repeat in the new mission. Keep only unrelated in-flight packets.
             eng.mesh.q = deque(packet for packet in eng.mesh.q
                                if packet[2]['kind'] not in ('MISSION', 'CBAA', 'PERCEPTION_SAMPLE', 'INSPECTION'))
-        ok = eng.upload_mission(mission, onboard=preload)
+        ok = eng.upload_mission(mission, onboard=preload, workflow_factory=workflow_factory)
         if not ok:
             self.notify("F1 - Ground link cut: mission upload refused")
             return False
