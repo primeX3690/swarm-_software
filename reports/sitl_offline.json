@@ -1,0 +1,224 @@
+{
+  "schema_version": 1,
+  "status": "PASS",
+  "px4_telemetry_requested": false,
+  "hitl_readiness": "NOT_ASSESSED",
+  "checks": [
+    {
+      "check": "civil.agri",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "area_coverage",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "Lawn-Mower Scan Grid",
+          "Adaptive Field-Boundary Spread"
+        ]
+      }
+    },
+    {
+      "check": "civil.building_inspection",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "corridor",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "3D Parallel Terrain Swath Grid",
+          "Perimeter Loop Patrol"
+        ]
+      }
+    },
+    {
+      "check": "civil.corporate",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "area_coverage",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "3D Parallel Terrain Swath Grid",
+          "Perimeter Loop Patrol"
+        ]
+      }
+    },
+    {
+      "check": "civil.delivery",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "corridor",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "Linear Single-File Convoy",
+          "Multi-Line Parallel Track Patrol"
+        ]
+      }
+    },
+    {
+      "check": "civil.government",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "area_coverage",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "Dispersed Expanding Search",
+          "Sequential Follow-the-Leader Trail"
+        ]
+      }
+    },
+    {
+      "check": "civil.linear_patrol",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "corridor",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "Linear Single-File Convoy",
+          "Multi-Line Parallel Track Patrol"
+        ]
+      }
+    },
+    {
+      "check": "civil.mining",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "area_coverage",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "3D Parallel Terrain Swath Grid",
+          "Perimeter Loop Patrol"
+        ]
+      }
+    },
+    {
+      "check": "civil.perimeter",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "corridor",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "3D Parallel Terrain Swath Grid",
+          "Perimeter Loop Patrol"
+        ]
+      }
+    },
+    {
+      "check": "civil.railway",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "corridor",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "Linear Single-File Convoy",
+          "Multi-Line Parallel Track Patrol"
+        ]
+      }
+    },
+    {
+      "check": "civil.sar",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "mission_kind": "area_coverage",
+        "tasks_completed": 4,
+        "tasks_total": 4,
+        "collisions": 0,
+        "formation_presets": [
+          "Dispersed Expanding Search",
+          "Sequential Follow-the-Leader Trail"
+        ]
+      }
+    },
+    {
+      "check": "mixed_fleet_discovery_and_routing",
+      "evidence": "in_process_mesh",
+      "status": "PASS",
+      "metrics": {
+        "members": 4,
+        "dag_nodes": 5,
+        "slots": {
+          "0": 120,
+          "1": 39,
+          "2": 138,
+          "3": 129
+        },
+        "assignments": {
+          "survey": 0,
+          "sensor": 1,
+          "relay": 3,
+          "cargo": 2
+        }
+      }
+    },
+    {
+      "check": "mixed_fleet_separation",
+      "evidence": "synthetic_trajectory",
+      "status": "PASS",
+      "metrics": {
+        "tracks": 4,
+        "segment_pairs": 30,
+        "bubble_overlaps": 0,
+        "minimum_clearance_m": 12.0
+      }
+    },
+    {
+      "check": "precision_landing_evaluator",
+      "evidence": "synthetic_trajectory",
+      "status": "PASS",
+      "metrics": {
+        "touchdowns": 4,
+        "max_radial_error_m": 0.022361,
+        "tolerance_m": 0.05,
+        "rejected_invalid_traces": 2
+      }
+    },
+    {
+      "check": "civilian_gps_and_link_outage",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "aircraft_in_denied_mode": 8,
+        "tasks_completed": 8,
+        "collisions": 0
+      }
+    },
+    {
+      "check": "civilian_survey_task_reassignment",
+      "evidence": "standalone",
+      "status": "PASS",
+      "metrics": {
+        "lost_aircraft": "1",
+        "reassigned_tasks": [
+          "strip-2"
+        ],
+        "tasks_completed": 8,
+        "collisions": 0
+      }
+    }
+  ]
+}
