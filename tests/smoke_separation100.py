@@ -17,12 +17,16 @@ def run(sim_seconds=75.0, dt=0.05):
     main = types.ModuleType('main'); main.__dict__['__file__'] = ROOT + '/main.py'
     exec(compile(src, 'main.py', 'exec'), main.__dict__)
     n = len(main.drones)
+    for d in main.drones:
+        d.takeoff_enabled = True      # launch command (same flag F1 sets); without it every drone stays grounded
+    peak = 0
     min_d, near, below = 1e9, set(), 0
     t0 = _t.time()
     for k in range(int(sim_seconds / dt)):
         utime.dt = dt
         main.update()
-        air = [d for d in main.drones if d.state in ('takeoff', 'flying')]
+        air = [d for d in main.drones if d.state in ('takeoff', 'flying', 'rth', 'landing')]
+        peak = max(peak, len(air))
         step_min = 1e9
         for i in range(len(air)):
             pi = air[i].position
@@ -36,13 +40,13 @@ def run(sim_seconds=75.0, dt=0.05):
                     near.add((air[i].id, air[j].id))
         min_d = min(min_d, step_min)
         below += step_min < 1.2
-    return {'drones': n, 'sim_s': sim_seconds, 'wall_s': round(_t.time() - t0, 1), 'min_pairwise_m': round(min_d, 3),
+    return {'peak_airborne': peak, 'drones': n, 'sim_s': sim_seconds, 'wall_s': round(_t.time() - t0, 1), 'min_pairwise_m': round(min_d, 3),
             'near_miss_pairs_lt_1m': len(near), 'steps_below_1_2m': below, 'states': sorted({d.state for d in main.drones})}
 
 
 if __name__ == '__main__':
     r = run()
     print(r)
-    ok = r['min_pairwise_m'] >= 1.2 and r['near_miss_pairs_lt_1m'] == 0
+    ok = r['peak_airborne'] == r['drones'] and r['min_pairwise_m'] >= 1.2 and r['near_miss_pairs_lt_1m'] == 0
     print('GATE (>=1.2 m, zero near-miss):', 'PASS' if ok else 'FAIL')
     sys.exit(0 if ok else 1)

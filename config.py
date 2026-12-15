@@ -192,10 +192,12 @@ OPS_SWAP_BATTERY = 30.0          # % : proactive battery-rotation threshold (rel
 # --- v4.2: 100-drone minimum separation (boids.py near-field layer + staggered launch) ---------------
 MIN_SEPARATION_M = 1.2            # REQUIREMENT: pairwise 3-D distance must never go below this (benchmark gate)
 NEAR_MISS_M = 1.0                 # < this = near-miss event (benchmark gate: zero)
-SEPARATION_NEAR_RADIUS = 3.2      # short-range repulsion (1/d^2-style) is active inside this radius
+SEPARATION_NEAR_RADIUS = 6.0      # short-range repulsion (1/d^2-style) is active inside this radius
 SEPARATION_NEAR_GAIN = 14.0       # near-field repulsion gain (far-field SEPARATION_WEIGHT unchanged)
-MIN_SEPARATION_TARGET = 2.0       # soft safety clamp target (> MIN_SEPARATION_M leaves margin for sensing noise/lag)
+MIN_SEPARATION_TARGET = 2.6       # soft safety clamp target (> MIN_SEPARATION_M leaves margin for sensing noise/lag)
 SEPARATION_HORIZON_S = 0.6        # max closing speed = (gap to target)/horizon  (ORCA-style velocity clamp)
+RTH_ALTITUDE_OFFSET_M = 5.5        # returning drones cruise this far above their working layer (0 = off)
+RTH_CLIMB_FIRST = True             # climb to the return altitude before moving toward home
 LAUNCH_PAD_SPACING = 2.2          # m between launch pads (slot grid)
 LAUNCH_SLOT_DT = 0.25             # s between consecutive launches inside a wave
 LAUNCH_WAVE_SIZE = 10             # drones per wave

@@ -144,6 +144,12 @@ class Drone(Entity):
         if self.state == 'flying':
             self.state = 'rth'
 
+    def _cruise_altitude(self):
+        """Working layer, or (while returning home) the same layer lifted above all working traffic."""
+        import config
+        lift = config.RTH_ALTITUDE_OFFSET_M if getattr(self, 'state', None) == 'rth' else 0.0
+        return self.target_flight_height + lift
+
     def _move_with_6dof(self, dt, wind_force=None):
         from core.dynamics_6dof import Dynamics6DOF, RigidBodyState
 
@@ -163,7 +169,7 @@ class Drone(Entity):
         state = self.dynamics_6dof.step(
             (self.velocity.x, self.velocity.y, self.velocity.z), dt,
             wind_acceleration=(disturbance.x, disturbance.y, disturbance.z),
-            target_altitude=self.target_flight_height,
+            target_altitude=Drone._cruise_altitude(self),
         )
         self.position = Vec3(*state.position)
         self.velocity = Vec3(*state.velocity)
@@ -178,7 +184,7 @@ class Drone(Entity):
 
 
     # def move(self, dt):
-    def move(self, dt, wind_force=None):
+    def move(self, dt, wind_force=None, peers=None):
         if self.state == 'destroyed':
             self.label.text = f"D{self.id} | FAILED"
             return
@@ -205,6 +211,12 @@ class Drone(Entity):
             if dist > 0.3:
                 direction = to_home.normalized()
                 self.velocity = Vec3(direction.x * DRONE_SPEED, self.velocity.y, direction.z * DRONE_SPEED)
+                import config
+                if config.RTH_CLIMB_FIRST and self.y < self._cruise_altitude() - 0.6:
+                    self.velocity = Vec3(0, self.velocity.y, 0)       # climb above the traffic before heading home
+                if peers:
+                    import boids as _guard
+                    _guard.safety_pass(self, peers)
                 self._move_with_6dof(dt, wind_force)
             else:
                 # BUGFIX: pehle yahin seedha 'landed' set ho jaata tha — drone flight height

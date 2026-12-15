@@ -23,4 +23,10 @@ def main(only=None):
     print("\nALL TESTS PASSED" if not failed else f"\n{failed} FAILED")
     return failed
 if __name__ == '__main__':
+    try:
+        import pytest            # several tests need pytest fixtures (tmp_path, monkeypatch)
+    except ImportError:
+        pass
+    else:
+        sys.exit(pytest.main([HERE, '-q'] + (['-k', sys.argv[1]] if len(sys.argv) > 1 else [])))
     sys.exit(1 if main(sys.argv[1] if len(sys.argv) > 1 else None) else 0)

@@ -109,6 +109,8 @@ def _skip(rel, excl):
     if any(p in SKIP_DIRS for p in parts) or rel.endswith('.pyc'):
         return True
     r = rel.replace('\\', '/')
+    if r.startswith('reports/sitl_') and r.endswith('.json'):   # local validation output, never shipped
+        return True
     return any(r == d or r.startswith(d + '/') for d in excl['dirs']) or r in excl['files']
 
 

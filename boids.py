@@ -218,7 +218,7 @@ def apply_boids_rules(drone, all_drones):
         # alignment mein count hote the) — ab sirf udte hue drones flock ka hissa hain.
         ostate = getattr(other, 'state', 'flying')
         # takeoff / landing / rth drones are *obstacles* (separation + clamp only; no alignment/cohesion pull).
-        avoid_only = ostate in ('takeoff', 'landing')
+        avoid_only = ostate in ('takeoff', 'landing', 'rth')
         if ostate != 'flying' and not avoid_only:
             continue
         # cheap culling before the (noisy) relative measurement: 100-drone runs are O(n^2)
@@ -308,14 +308,14 @@ def safety_pass(drone, all_drones):
         if other.id == drone.id or other.compromised:
             continue
         ostate = getattr(other, 'state', 'flying')
-        if ostate not in ('flying', 'takeoff', 'landing'):
+        if ostate not in ('flying', 'takeoff', 'landing', 'rth'):
             continue
         if abs(other.position.x - px) > SEPARATION_NEAR_RADIUS + 1.0 or abs(other.position.z - pz) > SEPARATION_NEAR_RADIUS + 1.0:
             continue
         rel = relative_vector(drone, other)
         if abs(rel.y) >= LAYER_CLEAR_M or rel.length() >= SEPARATION_NEAR_RADIUS:
             continue
-        close.append((rel, other.velocity if ostate == 'flying' else Vec3(0, 0, 0)))
+        close.append((rel, other.velocity if ostate in ('flying', 'rth') else Vec3(0, 0, 0)))
     if close:
         enforce_min_separation(drone, close)
     _wall_damp(drone)

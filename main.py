@@ -699,16 +699,15 @@ def update():
                 if d.id in transit:
                     d.velocity = transit[d.id]
                 _apply_scenario_steering(d, idx)
-                if d.id in transit or ops.engine.workflow is not None:
-                    boids.safety_pass(d, drones)
-            d.move(dt, wind_force)
+                boids.safety_pass(d, drones)          # guard every flying drone, not only those in transit
+            d.move(dt, wind_force, peers=drones)
     else:
         for idx, d in enumerate(drones):
             d.perception_status = ''
             if ops.engine is not None and ops.engine.blackbox.controls(d):
                 continue
             if d.state != 'flying':
-                d.move(dt, wind_force)
+                d.move(dt, wind_force, peers=drones)
                 continue
 
             if current_mode == 'A':
