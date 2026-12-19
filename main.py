@@ -981,6 +981,24 @@ for index, (key, label) in enumerate((('l', "Land"), ('f5', "Return home"), ('r'
     row, col = divmod(index, 2)
     _button(f"{label} [{key.upper()}]", key, test_panel, -0.207 * col, -0.674 - 0.04 * row)
 scenario_buttons['f10'] = _button("", 'f10', test_panel, -0.207, -0.754)
+mode_a1_button = Button(
+    parent=controls,
+    text="Mode A1: Perimeter Track Hunter",
+    position=(-0.271, -0.168, 0),
+    scale=(0.315, 0.035),
+    color=control_color,
+    text_size=0.60,
+    on_click=lambda: ops.toggle_mode_a1(),
+)
+mode_a2_button = Button(
+    parent=controls,
+    text="Mode A2: One-Way 360° Mission",
+    position=(-0.271, -0.210, 0),
+    scale=(0.315, 0.035),
+    color=control_color,
+    text_size=0.60,
+    on_click=lambda: ops.toggle_mode_a2(),
+)
 
 
 def _refresh_context_buttons():

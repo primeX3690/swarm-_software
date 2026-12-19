@@ -91,6 +91,13 @@ class OpsOverlay:
         self._fusion_velocity = {}
         self._vehicle_profiles = ('QUADCOPTER', 'FIXED_WING', 'JET')
         self._vehicle_profile_index = 0
+        # Sub-Mode A1 / A2 state (does not affect Mode B or existing 31+ buttons)
+        self.active_defence_submode = None
+        self.submode_a1 = None
+        self.submode_a2 = None
+        self.submode_status_text = ''
+        self._submode_timer = 0.0
+        self._submode_visuals = []
         self._refresh_key_legend()
 
     # -- helpers -----------------------------------------------------------------
@@ -816,14 +823,153 @@ class OpsOverlay:
         self._schedule_mesh_state()
         self.engine._update_online()
 
+    def _clear_submode_visuals(self):
+        try:
+            from ursina import destroy
+        except ImportError:
+            destroy = None
+        for ent in self._submode_visuals:
+            if destroy is not None:
+                try:
+                    destroy(ent)
+                except Exception:
+                    pass
+        self._submode_visuals.clear()
+
+    def _spawn_a1_visuals(self, target_pos, start_pos):
+        if Entity is None or Mesh is None or color is None:
+            return
+        tx, ty, tz = target_pos
+        sx, sy, sz = start_pos
+        bracket = Entity(
+            model='cube', position=(tx, ty, tz), scale=(1.1, 1.1, 1.1),
+            color=color.rgba(1.0, 0.15, 0.15, 0.7), wireframe=True, unlit=True,
+        )
+        pn_line = Entity(
+            model=Mesh(vertices=[Vec3(sx, sy, sz), Vec3(tx, ty, tz)], mode='line', thickness=3),
+            color=color.rgba(1.0, 0.25, 0.2, 0.95), unlit=True,
+        )
+        self._submode_visuals.extend((bracket, pn_line))
+
+    def _spawn_a2_visuals(self, beacon, entry_positions):
+        if Entity is None or Mesh is None or color is None:
+            return
+        bx, by, bz = beacon
+        marker = Entity(
+            model='sphere', position=(bx, by + 0.5, bz), scale=0.8,
+            color=color.rgba(1.0, 0.45, 0.05, 0.95), unlit=True,
+        )
+        self._submode_visuals.append(marker)
+        for ex, ey, ez in entry_positions:
+            # Scale wide-area 500m-1000m coordinates into the Ursina arena for display
+            line = Entity(
+                model=Mesh(vertices=[Vec3(ex * 0.02, max(2.0, ey * 0.06), ez * 0.02), Vec3(bx, by + 0.5, bz)],
+                           mode='line', thickness=2),
+                color=color.rgba(0.2, 0.85, 1.0, 0.85), unlit=True,
+            )
+            self._submode_visuals.append(line)
+
+    def toggle_mode_a1(self):
+        """Toggle [Mode A1: Perimeter Track Hunter] (SUBMODE_A1_PERIMETER_MONITOR)."""
+        if self.active_defence_submode == 'A1':
+            self.active_defence_submode = None
+            self.submode_status_text = ''
+            self._clear_submode_visuals()
+            self.notify('Mode A1 stopped')
+            return False
+
+        from plugins.defence.cuas_iff import TrackObservation, make_mesh_token
+        from plugins.defence.submode_a1 import GCS_COMMAND_LAUNCH, PerimeterMonitorSubMode
+
+        self._clear_submode_visuals()
+        sub = PerimeterMonitorSubMode(landing_queue=self.landing_queue)
+        sub.launch(trigger=GCS_COMMAND_LAUNCH)
+        self.submode_a1 = sub
+        self.active_defence_submode = 'A1'
+        self._submode_timer = 0.0
+
+        now = self._sim_time
+        observations = (
+            TrackObservation(
+                track_id='FRIEND-1', position=(6.0, 8.0, 6.0),
+                mesh_token=make_mesh_token('FRIEND-1', now), mesh_token_timestamp=now,
+                timestamp=now,
+            ),
+            TrackObservation(
+                track_id='CIV-1', position=(-8.0, 9.0, 4.0),
+                remote_id_valid=True, npnt_valid=True, on_transit_corridor=True,
+                perimeter_crossed=False, timestamp=now,
+            ),
+            TrackObservation(
+                track_id='UNV-1', position=(10.0, 6.0, -7.0),
+                velocity=(-0.5, 0.0, 0.2), rf_signature_verified=False,
+                remote_id_valid=False, perimeter_crossed=True, timestamp=now,
+            ),
+        )
+        result = sub.process_tracks(observations, self.drones)
+        if result.assignments:
+            assignment = next(iter(result.assignments.values()))
+            assigned = next((d for d in self.drones if str(d.id) == assignment.drone_id), self.drones[0])
+            self._spawn_a1_visuals(
+                (10.0, 6.0, -7.0),
+                (float(assigned.position.x), float(assigned.position.y), float(assigned.position.z)),
+            )
+            self.submode_status_text = (
+                f'A1: SCANNING -> ID LOCK -> AUCTION ASSIGNED (D{assignment.drone_id} -> UNV-1)'
+            )
+        else:
+            self.submode_status_text = 'A1: SCANNING -> ID LOCK (no eligible drone)'
+        self.notify('[Mode A1: Perimeter Track Hunter] ' + self.submode_status_text)
+        self.log_event('SUBMODE_A1_PERIMETER_MONITOR')
+        return True
+
+    def toggle_mode_a2(self):
+        """Toggle [Mode A2: One-Way 360 Mission] (SUBMODE_A2_ONEWAY_MISSION)."""
+        if self.active_defence_submode == 'A2':
+            self.active_defence_submode = None
+            self.submode_status_text = ''
+            self._clear_submode_visuals()
+            self.notify('Mode A2 stopped')
+            return False
+
+        from plugins.defence.submode_a2 import OneWayMissionSubMode
+
+        self._clear_submode_visuals()
+        sub = OneWayMissionSubMode(target_beacon=(0.0, 0.0, 0.0), spacing_m=750.0)
+        drone_ids = [str(d.id) for d in self.drones if d.state != 'destroyed']
+        sub.check_rail_launch((0.0, 30.0, 0.0), drone_ids)  # > 2.5g rail launch acceleration
+        sub.update_link_state(radio_available=False, gps_available=False)
+        plan = sub.plan_360_convergence(drone_ids, target_beacon=(0.0, 0.0, 0.0), radius_m=750.0, time_on_target_s=30.0)
+        sub.engage_tot_descent()
+        self.submode_a2 = sub
+        self.active_defence_submode = 'A2'
+        self._submode_timer = 0.0
+        self._spawn_a2_visuals((0.0, 0.0, 0.0), [v.entry_position for v in plan.values()])
+        self.submode_status_text = (
+            f'A2: RAIL LAUNCH ({sub.last_accel_g:.1f}g) | 750m 3D DISPERSION | '
+            f'RF-SILENT DEAD-RECKONING | 360° TOT ({len(plan)} nodes, RTH OFF)'
+        )
+        self.notify('[Mode A2: One-Way 360° Mission] ' + self.submode_status_text)
+        self.log_event('SUBMODE_A2_ONEWAY_MISSION')
+        return True
+
     def post(self, dt):
         self.engine.post(dt)
         self.lifecycle.post(self.drones)
+        if self.active_defence_submode == 'A1' and self.submode_a1 is not None:
+            self._submode_timer += max(0.0, dt)
+            if self._submode_timer >= 2.0 and self.submode_a1.phase != 'RTH_QUEUED':
+                self.submode_a1.phase = 'RENDEZVOUS'
+                self.submode_status_text = (
+                    'A1: SCANNING -> ID LOCK -> AUCTION ASSIGNED -> RENDEZVOUS (<1.5m, RTH queued)'
+                )
         if self.hud_label is not None:
             active = sum(d.autonomy_mode == AutonomyManager.LINK_ACTIVE for d in self.drones)
             edge = len(self.drones) - active
             lines = self.engine.hud(profile_label=profiles.label(self.profile))
             lines.append(f"Autonomy: LINK_ACTIVE {active} | EDGE_AUTONOMOUS {edge}")
+            if self.submode_status_text:
+                lines.append(self.submode_status_text)
             self.hud_label.text = "\n".join(lines)
         self._refresh_key_legend()
         if self.engine.threats and self.threat_visual:
